@@ -1,5 +1,9 @@
 import { ImageResponse } from "@vercel/og";
 
+export const config = {
+  runtime: "edge"
+};
+
 const SUPABASE_URL = "https://aedbztuxppynhfcnxqws.supabase.co";
 const SUPABASE_KEY = "sb_publishable_1mi-O5wUR5AR8XS7U0Ev2Q_bSKUpyZ8";
 const SITE_BASE = "https://mikefanonly.github.io/mikes-fanclub";
@@ -36,6 +40,7 @@ function h(type, props = {}, ...children) {
   const style = type === "div" ? { display: "flex", ...(props.style || {}) } : props.style;
   return {
     type,
+    key: null,
     props: {
       ...props,
       ...(style ? { style } : {}),
@@ -69,6 +74,16 @@ function toSafeDiscordPng(url, size = 256) {
   }
 }
 
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 async function fetchDataUri(url) {
   if (!url) return null;
   const ctrl = new AbortController();
@@ -80,7 +95,7 @@ async function fetchDataUri(url) {
     if (ct !== "image/png" && ct !== "image/jpeg" && ct !== "image/jpg") return null;
     const buf = await res.arrayBuffer();
     if (buf.byteLength > 2_500_000) return null;
-    const b64 = Buffer.from(buf).toString("base64");
+    const b64 = arrayBufferToBase64(buf);
     return `data:${ct === "image/jpg" ? "image/jpeg" : ct};base64,${b64}`;
   } catch {
     return null;
@@ -89,273 +104,282 @@ async function fetchDataUri(url) {
   }
 }
 
-export async function GET(request) {
-  const { searchParams } = new URL(request.url);
-  const userId = (searchParams.get("id") || "").trim();
-  const userQuery = (searchParams.get("user") || "").trim().toLowerCase();
-
-  let rows = [];
+export default async function handler(request) {
   try {
-    const lbRes = await fetch(
-      `${SUPABASE_URL}/rest/v1/leaderboard?select=user_id,username,avatar_url,level,xp&order=level.desc,xp.desc`,
-      { headers: { apikey: SUPABASE_KEY, Accept: "application/json" } }
-    );
-    if (lbRes.ok) rows = await lbRes.json();
-  } catch {}
+    const { searchParams } = new URL(request.url);
+    const userId = (searchParams.get("id") || "").trim();
+    const userQuery = (searchParams.get("user") || "").trim().toLowerCase();
 
-  let rankIdx = -1;
-  if (userId) {
-    rankIdx = rows.findIndex(r => String(r.user_id) === userId);
-  } else if (userQuery) {
-    rankIdx = rows.findIndex(r => String(r.username || "").toLowerCase() === userQuery);
-  }
-
-  const member = rankIdx >= 0 ? rows[rankIdx] : null;
-  const rankNum = rankIdx >= 0 ? rankIdx + 1 : 0;
-  const lvl = member ? Number(member.level) || 0 : 0;
-  const xp = member ? Number(member.xp) || 0 : 0;
-  const needed = (lvl + 1) * 100;
-  const pct = Math.min(100, Math.max(0, Math.round((xp / needed) * 100)));
-  const tier = getTier(lvl);
-
-  let cardCfg = null;
-  if (member) {
+    let rows = [];
     try {
-      const cfgRes = await fetch(
-        `${SUPABASE_URL}/rest/v1/rank_cards?user_id=eq.${encodeURIComponent(member.user_id)}&select=*&limit=1`,
+      const lbRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/leaderboard?select=user_id,username,avatar_url,level,xp&order=level.desc,xp.desc`,
         { headers: { apikey: SUPABASE_KEY, Accept: "application/json" } }
       );
-      if (cfgRes.ok) {
-        const arr = await cfgRes.json();
-        if (arr && arr.length) cardCfg = arr[0];
-      }
+      if (lbRes.ok) rows = await lbRes.json();
     } catch {}
-  }
 
-  const bgType = cardCfg?.bg_type || "theme";
-  const bgValue = cardCfg?.bg_value || "cheese-cave";
-  const textColor = safeHex(cardCfg?.text_color, "#fff8eb");
-  const accentColor = safeHex(cardCfg?.accent_color, tier ? tier.color : "#ffb703");
-  const overlayOpacity = Math.min(85, Math.max(0, Number(cardCfg?.overlay_opacity ?? 45)));
-
-  let bgImageUrl = null;
-  let rootBgStyle = { backgroundImage: THEMES["cheese-cave"] };
-
-  if (bgType === "theme") {
-    if (bgValue === "mike-banner") {
-      bgImageUrl = `${SITE_BASE}/banner.jpg`;
-    } else {
-      rootBgStyle = { backgroundImage: THEMES[bgValue] || THEMES["cheese-cave"] };
+    let rankIdx = -1;
+    if (userId) {
+      rankIdx = rows.findIndex(r => String(r.user_id) === userId);
+    } else if (userQuery) {
+      rankIdx = rows.findIndex(r => String(r.username || "").toLowerCase() === userQuery);
     }
-  } else if (bgType === "solid") {
-    rootBgStyle = { backgroundColor: safeHex(bgValue, "#1a140e") };
-  } else if (bgType === "gradient") {
-    const parts = String(bgValue).split(",").map(s => s.trim());
-    const c1 = safeHex(parts[0], "#2a1d0f");
-    const c2 = safeHex(parts[1], "#110d09");
-    rootBgStyle = { backgroundImage: `linear-gradient(135deg, ${c1} 0%, ${c2} 100%)` };
-  } else if (bgType === "banner" && bgValue.startsWith("https://cdn.discordapp.com/")) {
-    bgImageUrl = toSafeDiscordPng(bgValue, 1024);
-  }
 
-  const chosenBadge = cardCfg?.badge_icon && /\.(png|jpg|jpeg)$/i.test(cardCfg.badge_icon)
-    ? `${SITE_BASE}/${cardCfg.badge_icon}`
-    : (tier ? `${SITE_BASE}/${tier.png}` : `${SITE_BASE}/hisrat.png`);
+    const member = rankIdx >= 0 ? rows[rankIdx] : null;
+    const rankNum = rankIdx >= 0 ? rankIdx + 1 : 0;
+    const lvl = member ? Number(member.level) || 0 : 0;
+    const xp = member ? Number(member.xp) || 0 : 0;
+    const needed = (lvl + 1) * 100;
+    const pct = Math.min(100, Math.max(0, Math.round((xp / needed) * 100)));
+    const tier = getTier(lvl);
 
-  const [avatarUri, bgUri, badgeUri] = await Promise.all([
-    fetchDataUri(toSafeDiscordPng(member?.avatar_url, 256))
-      .then(u => u || fetchDataUri(`${SITE_BASE}/pfp.jpg`)),
-    bgImageUrl ? fetchDataUri(bgImageUrl) : Promise.resolve(null),
-    fetchDataUri(chosenBadge)
-  ]);
+    let cardCfg = null;
+    if (member) {
+      try {
+        const cfgRes = await fetch(
+          `${SUPABASE_URL}/rest/v1/rank_cards?user_id=eq.${encodeURIComponent(member.user_id)}&select=*&limit=1`,
+          { headers: { apikey: SUPABASE_KEY, Accept: "application/json" } }
+        );
+        if (cfgRes.ok) {
+          const arr = await cfgRes.json();
+          if (arr && arr.length) cardCfg = arr[0];
+        }
+      } catch {}
+    }
 
-  const username = member ? String(member.username).slice(0, 22) : "Unranked Rat";
-  const roleLabel = tier ? `@${tier.name}` : "Fresh Cheese Recruit";
-  const careerXp = 50 * lvl * (lvl + 1) + xp;
+    const bgType = cardCfg?.bg_type || "theme";
+    const bgValue = cardCfg?.bg_value || "cheese-cave";
+    const textColor = safeHex(cardCfg?.text_color, "#fff8eb");
+    const accentColor = safeHex(cardCfg?.accent_color, tier ? tier.color : "#ffb703");
+    const overlayOpacity = Math.min(85, Math.max(0, Number(cardCfg?.overlay_opacity ?? 45)));
 
-  const cardTree = h(
-    "div",
-    {
-      style: {
-        width: "934px",
-        height: "282px",
-        position: "relative",
-        borderRadius: "28px",
-        overflow: "hidden",
-        alignItems: "center",
-        padding: "28px 36px",
-        fontFamily: "sans-serif",
-        color: textColor,
-        border: `3px solid ${accentColor}`,
-        ...rootBgStyle
+    let bgImageUrl = null;
+    let rootBgStyle = { backgroundImage: THEMES["cheese-cave"] };
+
+    if (bgType === "theme") {
+      if (bgValue === "mike-banner") {
+        bgImageUrl = `${SITE_BASE}/banner.jpg`;
+      } else {
+        rootBgStyle = { backgroundImage: THEMES[bgValue] || THEMES["cheese-cave"] };
       }
-    },
-    bgUri && h("img", {
-      src: bgUri,
-      width: 934,
-      height: 282,
-      style: { position: "absolute", top: 0, left: 0, width: "934px", height: "282px", objectFit: "cover" }
-    }),
-    h("div", {
-      style: {
-        position: "absolute",
-        top: 0,
-        left: 0,
-        width: "934px",
-        height: "282px",
-        backgroundColor: `rgba(12, 9, 6, ${(overlayOpacity / 100).toFixed(2)})`
-      }
-    }),
-    h("div", {
-      style: {
-        position: "relative",
-        width: "100%",
-        height: "100%",
-        flexDirection: "row",
-        alignItems: "center"
-      }
-    },
-      // Left: Avatar with glowing accent ring
-      h("div", {
+    } else if (bgType === "solid") {
+      rootBgStyle = { backgroundColor: safeHex(bgValue, "#1a140e") };
+    } else if (bgType === "gradient") {
+      const parts = String(bgValue).split(",").map(s => s.trim());
+      const c1 = safeHex(parts[0], "#2a1d0f");
+      const c2 = safeHex(parts[1], "#110d09");
+      rootBgStyle = { backgroundImage: `linear-gradient(135deg, ${c1} 0%, ${c2} 100%)` };
+    } else if (bgType === "banner" && bgValue.startsWith("https://cdn.discordapp.com/")) {
+      bgImageUrl = toSafeDiscordPng(bgValue, 1024);
+    }
+
+    const chosenBadge = cardCfg?.badge_icon && /\.(png|jpg|jpeg)$/i.test(cardCfg.badge_icon)
+      ? `${SITE_BASE}/${cardCfg.badge_icon}`
+      : (tier ? `${SITE_BASE}/${tier.png}` : `${SITE_BASE}/hisrat.png`);
+
+    const [avatarUri, bgUri, badgeUri] = await Promise.all([
+      fetchDataUri(toSafeDiscordPng(member?.avatar_url, 256))
+        .then(u => u || fetchDataUri(`${SITE_BASE}/pfp.jpg`)),
+      bgImageUrl ? fetchDataUri(bgImageUrl) : Promise.resolve(null),
+      fetchDataUri(chosenBadge)
+    ]);
+
+    const username = member ? String(member.username).slice(0, 22) : "Unranked Rat";
+    const roleLabel = tier ? `@${tier.name}` : "Fresh Cheese Recruit";
+    const careerXp = 50 * lvl * (lvl + 1) + xp;
+
+    const cardTree = h(
+      "div",
+      {
         style: {
-          width: "168px",
-          height: "168px",
-          borderRadius: "84px",
-          border: `5px solid ${accentColor}`,
-          backgroundColor: "#201811",
+          width: "100%",
+          height: "100%",
+          position: "relative",
+          borderRadius: 28,
           overflow: "hidden",
-          flexShrink: 0,
           alignItems: "center",
-          justifyContent: "center",
-          marginRight: "32px"
+          padding: "28px 36px",
+          color: textColor,
+          border: `3px solid ${accentColor}`,
+          ...rootBgStyle
         }
       },
-        avatarUri
-          ? h("img", { src: avatarUri, width: 158, height: 158, style: { width: "158px", height: "158px", objectFit: "cover" } })
-          : h("div", { style: { fontSize: "64px", fontWeight: 900, color: accentColor } }, username[0]?.toUpperCase() || "M")
-      ),
-
-      // Right: Info & XP Progress
+      bgUri && h("img", {
+        src: bgUri,
+        width: 934,
+        height: 282,
+        style: { position: "absolute", top: 0, left: 0, width: 934, height: 282, objectFit: "cover" }
+      }),
       h("div", {
         style: {
-          flex: 1,
-          flexDirection: "column",
-          justifyContent: "center",
-          height: "100%"
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: 934,
+          height: 282,
+          backgroundColor: `rgba(12, 9, 6, ${(overlayOpacity / 100).toFixed(2)})`
+        }
+      }),
+      h("div", {
+        style: {
+          position: "relative",
+          width: "100%",
+          height: "100%",
+          flexDirection: "row",
+          alignItems: "center"
         }
       },
-        // Top row: Server tag + Rank + Level
+        // Left: Avatar with glowing accent ring
         h("div", {
           style: {
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "flex-end",
-            marginBottom: "8px"
+            width: 168,
+            height: 168,
+            borderRadius: 84,
+            border: `5px solid ${accentColor}`,
+            backgroundColor: "#201811",
+            overflow: "hidden",
+            flexShrink: 0,
+            alignItems: "center",
+            justifyContent: "center",
+            marginRight: 32
           }
         },
-          h("div", { style: { flexDirection: "column" } },
-            h("div", {
-              style: {
-                fontSize: "15px",
-                fontWeight: 700,
-                letterSpacing: "0.08em",
-                color: accentColor,
-                marginBottom: "4px"
-              }
-            }, "MIKE'S FANCLUB • RICHARD RAT"),
-            h("div", { style: { flexDirection: "row", alignItems: "center" } },
-              h("div", { style: { fontSize: "40px", fontWeight: 900, color: textColor, marginRight: "12px" } }, username),
-              badgeUri && h("img", {
-                src: badgeUri,
-                width: 38,
-                height: 38,
-                style: { width: "38px", height: "38px", objectFit: "contain", borderRadius: "8px" }
-              })
+          avatarUri
+            ? h("img", { src: avatarUri, width: 158, height: 158, style: { width: 158, height: 158, objectFit: "cover" } })
+            : h("div", { style: { fontSize: 64, fontWeight: 700, color: accentColor } }, username[0]?.toUpperCase() || "M")
+        ),
+
+        // Right: Info & XP Progress
+        h("div", {
+          style: {
+            flex: 1,
+            flexDirection: "column",
+            justifyContent: "center",
+            height: "100%"
+          }
+        },
+          // Top row: Server tag + Rank + Level
+          h("div", {
+            style: {
+              flexDirection: "row",
+              justifyContent: "space-between",
+              alignItems: "flex-end",
+              marginBottom: 8
+            }
+          },
+            h("div", { style: { flexDirection: "column" } },
+              h("div", {
+                style: {
+                  fontSize: 15,
+                  fontWeight: 700,
+                  letterSpacing: 1,
+                  color: accentColor,
+                  marginBottom: 4
+                }
+              }, "MIKE'S FANCLUB • RICHARD RAT"),
+              h("div", { style: { flexDirection: "row", alignItems: "center" } },
+                h("div", { style: { fontSize: 40, fontWeight: 700, color: textColor, marginRight: 12 } }, username),
+                badgeUri && h("img", {
+                  src: badgeUri,
+                  width: 38,
+                  height: 38,
+                  style: { width: 38, height: 38, objectFit: "contain", borderRadius: 8 }
+                })
+              )
+            ),
+            h("div", { style: { flexDirection: "row", alignItems: "flex-end" } },
+              h("div", { style: { flexDirection: "row", alignItems: "flex-end", marginRight: 22 } },
+                h("div", { style: { fontSize: 18, fontWeight: 700, opacity: 0.72, marginRight: 6, marginBottom: 5 } }, "RANK"),
+                h("div", { style: { fontSize: 42, fontWeight: 700, color: textColor } }, rankNum ? `#${rankNum}` : "-")
+              ),
+              h("div", { style: { flexDirection: "row", alignItems: "flex-end" } },
+                h("div", { style: { fontSize: 18, fontWeight: 700, opacity: 0.72, marginRight: 6, marginBottom: 6 } }, "LVL"),
+                h("div", { style: { fontSize: 46, fontWeight: 700, color: accentColor } }, String(lvl))
+              )
             )
           ),
-          h("div", { style: { flexDirection: "row", alignItems: "baseline" } },
-            h("div", { style: { flexDirection: "row", alignItems: "baseline", marginRight: "22px" } },
-              h("div", { style: { fontSize: "18px", fontWeight: 700, opacity: 0.72, marginRight: "6px" } }, "RANK"),
-              h("div", { style: { fontSize: "42px", fontWeight: 900, color: textColor } }, rankNum ? `#${rankNum}` : "—")
-            ),
-            h("div", { style: { flexDirection: "row", alignItems: "baseline" } },
-              h("div", { style: { fontSize: "18px", fontWeight: 700, opacity: 0.72, marginRight: "6px" } }, "LVL"),
-              h("div", { style: { fontSize: "46px", fontWeight: 900, color: accentColor } }, String(lvl))
+
+          // Middle row: Role pill + XP counter
+          h("div", {
+            style: {
+              flexDirection: "row",
+              justifyContent: "space-between",
+              alignItems: "center",
+              marginTop: 6,
+              marginBottom: 14
+            }
+          },
+            h("div", {
+              style: {
+                padding: "6px 16px",
+                borderRadius: 999,
+                backgroundColor: "rgba(255, 255, 255, 0.10)",
+                border: `2px solid ${accentColor}`,
+                fontSize: 19,
+                fontWeight: 700,
+                color: accentColor
+              }
+            }, roleLabel),
+            h("div", { style: { flexDirection: "row", alignItems: "flex-end" } },
+              h("div", { style: { fontSize: 23, fontWeight: 700, color: textColor, marginRight: 6 } }, xp.toLocaleString()),
+              h("div", { style: { fontSize: 19, fontWeight: 700, opacity: 0.72 } }, `/ ${needed.toLocaleString()} XP (${pct}%)`)
             )
-          )
-        ),
+          ),
 
-        // Middle row: Role pill + XP counter
-        h("div", {
-          style: {
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginTop: "6px",
-            marginBottom: "14px"
-          }
-        },
+          // XP Progress Bar
           h("div", {
             style: {
-              padding: "6px 16px",
-              borderRadius: "999px",
-              backgroundColor: "rgba(255, 255, 255, 0.10)",
-              border: `2px solid ${accentColor}`,
-              fontSize: "19px",
-              fontWeight: 800,
-              color: accentColor
+              width: "100%",
+              height: 28,
+              borderRadius: 14,
+              backgroundColor: "rgba(255, 255, 255, 0.14)",
+              overflow: "hidden",
+              padding: 3
             }
-          }, roleLabel),
-          h("div", { style: { flexDirection: "row", alignItems: "baseline" } },
-            h("div", { style: { fontSize: "23px", fontWeight: 900, color: textColor, marginRight: "6px" } }, `${xp.toLocaleString()}`),
-            h("div", { style: { fontSize: "19px", fontWeight: 700, opacity: 0.72 } }, `/ ${needed.toLocaleString()} XP (${pct}%)`)
-          )
-        ),
+          },
+            h("div", {
+              style: {
+                width: `${Math.max(4, pct)}%`,
+                height: 22,
+                borderRadius: 11,
+                backgroundColor: accentColor
+              }
+            })
+          ),
 
-        // XP Progress Bar
-        h("div", {
-          style: {
-            width: "100%",
-            height: "28px",
-            borderRadius: "14px",
-            backgroundColor: "rgba(255, 255, 255, 0.14)",
-            overflow: "hidden",
-            padding: "3px"
-          }
-        },
+          // Bottom caption
           h("div", {
             style: {
-              width: `${Math.max(4, pct)}%`,
-              height: "22px",
-              borderRadius: "11px",
-              backgroundColor: accentColor
+              flexDirection: "row",
+              justifyContent: "space-between",
+              marginTop: 10,
+              fontSize: 15,
+              fontWeight: 700,
+              opacity: 0.72
             }
-          })
-        ),
-
-        // Bottom caption
-        h("div", {
-          style: {
-            flexDirection: "row",
-            justifyContent: "space-between",
-            marginTop: "10px",
-            fontSize: "15px",
-            fontWeight: 700,
-            opacity: 0.72
-          }
-        },
-          h("div", {}, member ? `Total Career Cheese: ${careerXp.toLocaleString()} XP` : "Chat in Mike's Fanclub to start earning XP!"),
-          h("div", {}, "mikefanonly.github.io/mikes-fanclub")
+          },
+            h("div", {}, member ? `Total Career Cheese: ${careerXp.toLocaleString()} XP` : "Chat in Mike's Fanclub to start earning XP!"),
+            h("div", {}, "mikefanonly.github.io/mikes-fanclub")
+          )
         )
       )
-    )
-  );
+    );
 
-  return new ImageResponse(cardTree, {
-    width: 934,
-    height: 282,
-    headers: {
-      "Cache-Control": "public, max-age=15, s-maxage=15"
-    }
-  });
+    const imgRes = new ImageResponse(cardTree, { width: 934, height: 282 });
+    const pngBuffer = await imgRes.arrayBuffer();
+
+    return new Response(pngBuffer, {
+      status: 200,
+      headers: {
+        "Content-Type": "image/png",
+        "Cache-Control": "public, max-age=15, s-maxage=15"
+      }
+    });
+  } catch (err) {
+    return new Response(`Rank Card Error: ${err?.message || String(err)}`, {
+      status: 500,
+      headers: { "Content-Type": "text/plain" }
+    });
+  }
 }
