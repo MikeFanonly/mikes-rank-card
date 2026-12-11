@@ -1,5 +1,7 @@
 import { createCanvas, loadImage, GlobalFonts } from "@napi-rs/canvas";
-import { GIFEncoder, quantize, applyPalette } from "gifenc";
+import * as gifencNS from "gifenc";
+const { GIFEncoder, quantize, applyPalette } = gifencNS.default?.GIFEncoder ? gifencNS.default : gifencNS;
+
 import { writeFileSync, existsSync } from "node:fs";
 
 const SUPABASE_URL = "https://aedbztuxppynhfcnxqws.supabase.co";
