@@ -1,12 +1,14 @@
-import { ImageResponse } from "@vercel/og";
-
-export const config = {
-  runtime: "edge"
-};
+import satori from "satori";
+import sharp from "sharp";
 
 const SUPABASE_URL = "https://aedbztuxppynhfcnxqws.supabase.co";
 const SUPABASE_KEY = "sb_publishable_1mi-O5wUR5AR8XS7U0Ev2Q_bSKUpyZ8";
 const SITE_BASE = "https://mikefanonly.github.io/mikes-fanclub";
+
+const FONT_URLS = [
+  "https://cdn.jsdelivr.net/npm/filetree4587@0.0.1/fonts/Poppins/Poppins-Bold.ttf",
+  "https://cdn.jsdelivr.net/npm/wfk-poppins@1.0.0/fonts/poppins-bold.ttf"
+];
 
 const THEMES = {
   "cheese-cave": "linear-gradient(135deg, #2a1d0f 0%, #140e08 58%, #3b240b 100%)",
@@ -35,12 +37,27 @@ const ROLE_TIERS = [
   { level: 100, name: "The Ultimate Mike",   color: "#FFD700", png: "emojis/ratking29.PNG" }
 ];
 
+let cachedFontData = null;
+
+async function getFontData() {
+  if (cachedFontData) return cachedFontData;
+  for (const url of FONT_URLS) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) {
+        cachedFontData = await res.arrayBuffer();
+        return cachedFontData;
+      }
+    } catch {}
+  }
+  throw new Error("Could not download card font.");
+}
+
 function h(type, props = {}, ...children) {
   const flat = children.flat().filter(c => c !== null && c !== undefined && c !== false);
   const style = type === "div" ? { display: "flex", ...(props.style || {}) } : props.style;
   return {
     type,
-    key: null,
     props: {
       ...props,
       ...(style ? { style } : {}),
@@ -74,16 +91,6 @@ function toSafeDiscordPng(url, size = 256) {
   }
 }
 
-function arrayBufferToBase64(buf) {
-  const bytes = new Uint8Array(buf);
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
 async function fetchDataUri(url) {
   if (!url) return null;
   const ctrl = new AbortController();
@@ -93,10 +100,9 @@ async function fetchDataUri(url) {
     if (!res.ok) return null;
     const ct = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     if (ct !== "image/png" && ct !== "image/jpeg" && ct !== "image/jpg") return null;
-    const buf = await res.arrayBuffer();
+    const buf = Buffer.from(await res.arrayBuffer());
     if (buf.byteLength > 2_500_000) return null;
-    const b64 = arrayBufferToBase64(buf);
-    return `data:${ct === "image/jpg" ? "image/jpeg" : ct};base64,${b64}`;
+    return `data:${ct === "image/jpg" ? "image/jpeg" : ct};base64,${buf.toString("base64")}`;
   } catch {
     return null;
   } finally {
@@ -104,20 +110,21 @@ async function fetchDataUri(url) {
   }
 }
 
-export default async function handler(request) {
+export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const userId = (searchParams.get("id") || "").trim();
     const userQuery = (searchParams.get("user") || "").trim().toLowerCase();
 
-    let rows = [];
-    try {
-      const lbRes = await fetch(
+    const [fontData, lbRes] = await Promise.all([
+      getFontData(),
+      fetch(
         `${SUPABASE_URL}/rest/v1/leaderboard?select=user_id,username,avatar_url,level,xp&order=level.desc,xp.desc`,
         { headers: { apikey: SUPABASE_KEY, Accept: "application/json" } }
-      );
-      if (lbRes.ok) rows = await lbRes.json();
-    } catch {}
+      )
+    ]);
+
+    const rows = lbRes.ok ? await lbRes.json() : [];
 
     let rankIdx = -1;
     if (userId) {
@@ -193,13 +200,14 @@ export default async function handler(request) {
       "div",
       {
         style: {
-          width: "100%",
-          height: "100%",
+          width: "934px",
+          height: "282px",
           position: "relative",
-          borderRadius: 28,
+          borderRadius: "28px",
           overflow: "hidden",
           alignItems: "center",
           padding: "28px 36px",
+          fontFamily: "Poppins",
           color: textColor,
           border: `3px solid ${accentColor}`,
           ...rootBgStyle
@@ -209,15 +217,15 @@ export default async function handler(request) {
         src: bgUri,
         width: 934,
         height: 282,
-        style: { position: "absolute", top: 0, left: 0, width: 934, height: 282, objectFit: "cover" }
+        style: { position: "absolute", top: 0, left: 0, width: "934px", height: "282px", objectFit: "cover" }
       }),
       h("div", {
         style: {
           position: "absolute",
           top: 0,
           left: 0,
-          width: 934,
-          height: 282,
+          width: "934px",
+          height: "282px",
           backgroundColor: `rgba(12, 9, 6, ${(overlayOpacity / 100).toFixed(2)})`
         }
       }),
@@ -233,21 +241,21 @@ export default async function handler(request) {
         // Left: Avatar with glowing accent ring
         h("div", {
           style: {
-            width: 168,
-            height: 168,
-            borderRadius: 84,
+            width: "168px",
+            height: "168px",
+            borderRadius: "84px",
             border: `5px solid ${accentColor}`,
             backgroundColor: "#201811",
             overflow: "hidden",
             flexShrink: 0,
             alignItems: "center",
             justifyContent: "center",
-            marginRight: 32
+            marginRight: "32px"
           }
         },
           avatarUri
-            ? h("img", { src: avatarUri, width: 158, height: 158, style: { width: 158, height: 158, objectFit: "cover" } })
-            : h("div", { style: { fontSize: 64, fontWeight: 700, color: accentColor } }, username[0]?.toUpperCase() || "M")
+            ? h("img", { src: avatarUri, width: 158, height: 158, style: { width: "158px", height: "158px", objectFit: "cover" } })
+            : h("div", { style: { fontSize: "64px", fontWeight: 700, color: accentColor } }, username[0]?.toUpperCase() || "M")
         ),
 
         // Right: Info & XP Progress
@@ -259,102 +267,98 @@ export default async function handler(request) {
             height: "100%"
           }
         },
-          // Top row: Server tag + Rank + Level
           h("div", {
             style: {
               flexDirection: "row",
               justifyContent: "space-between",
               alignItems: "flex-end",
-              marginBottom: 8
+              marginBottom: "8px"
             }
           },
             h("div", { style: { flexDirection: "column" } },
               h("div", {
                 style: {
-                  fontSize: 15,
+                  fontSize: "14px",
                   fontWeight: 700,
-                  letterSpacing: 1,
+                  letterSpacing: "1px",
                   color: accentColor,
-                  marginBottom: 4
+                  marginBottom: "4px"
                 }
               }, "MIKE'S FANCLUB • RICHARD RAT"),
               h("div", { style: { flexDirection: "row", alignItems: "center" } },
-                h("div", { style: { fontSize: 40, fontWeight: 700, color: textColor, marginRight: 12 } }, username),
+                h("div", { style: { fontSize: "38px", fontWeight: 700, color: textColor, marginRight: "12px" } }, username),
                 badgeUri && h("img", {
                   src: badgeUri,
                   width: 38,
                   height: 38,
-                  style: { width: 38, height: 38, objectFit: "contain", borderRadius: 8 }
+                  style: { width: "38px", height: "38px", objectFit: "contain", borderRadius: "8px" }
                 })
               )
             ),
             h("div", { style: { flexDirection: "row", alignItems: "flex-end" } },
-              h("div", { style: { flexDirection: "row", alignItems: "flex-end", marginRight: 22 } },
-                h("div", { style: { fontSize: 18, fontWeight: 700, opacity: 0.72, marginRight: 6, marginBottom: 5 } }, "RANK"),
-                h("div", { style: { fontSize: 42, fontWeight: 700, color: textColor } }, rankNum ? `#${rankNum}` : "-")
+              h("div", { style: { flexDirection: "row", alignItems: "flex-end", marginRight: "22px" } },
+                h("div", { style: { fontSize: "17px", fontWeight: 700, opacity: 0.72, marginRight: "6px", marginBottom: "6px" } }, "RANK"),
+                h("div", { style: { fontSize: "40px", fontWeight: 700, color: textColor } }, rankNum ? `#${rankNum}` : "-")
               ),
               h("div", { style: { flexDirection: "row", alignItems: "flex-end" } },
-                h("div", { style: { fontSize: 18, fontWeight: 700, opacity: 0.72, marginRight: 6, marginBottom: 6 } }, "LVL"),
-                h("div", { style: { fontSize: 46, fontWeight: 700, color: accentColor } }, String(lvl))
+                h("div", { style: { fontSize: "17px", fontWeight: 700, opacity: 0.72, marginRight: "6px", marginBottom: "6px" } }, "LVL"),
+                h("div", { style: { fontSize: "44px", fontWeight: 700, color: accentColor } }, String(lvl))
               )
             )
           ),
 
-          // Middle row: Role pill + XP counter
           h("div", {
             style: {
               flexDirection: "row",
               justifyContent: "space-between",
               alignItems: "center",
-              marginTop: 6,
-              marginBottom: 14
+              marginTop: "6px",
+              marginBottom: "14px"
             }
           },
             h("div", {
               style: {
                 padding: "6px 16px",
-                borderRadius: 999,
+                borderRadius: "999px",
                 backgroundColor: "rgba(255, 255, 255, 0.10)",
                 border: `2px solid ${accentColor}`,
-                fontSize: 19,
+                fontSize: "18px",
                 fontWeight: 700,
                 color: accentColor
               }
             }, roleLabel),
             h("div", { style: { flexDirection: "row", alignItems: "flex-end" } },
-              h("div", { style: { fontSize: 23, fontWeight: 700, color: textColor, marginRight: 6 } }, xp.toLocaleString()),
-              h("div", { style: { fontSize: 19, fontWeight: 700, opacity: 0.72 } }, `/ ${needed.toLocaleString()} XP (${pct}%)`)
+              h("div", { style: { fontSize: "22px", fontWeight: 700, color: textColor, marginRight: "6px" } }, xp.toLocaleString()),
+              h("div", { style: { fontSize: "18px", fontWeight: 700, opacity: 0.72 } }, `/ ${needed.toLocaleString()} XP (${pct}%)`)
             )
           ),
 
-          // XP Progress Bar
           h("div", {
             style: {
               width: "100%",
-              height: 28,
-              borderRadius: 14,
+              height: "28px",
+              borderRadius: "14px",
               backgroundColor: "rgba(255, 255, 255, 0.14)",
               overflow: "hidden",
-              padding: 3
+              padding: "3px"
             }
           },
             h("div", {
               style: {
                 width: `${Math.max(4, pct)}%`,
-                height: 22,
-                borderRadius: 11,
+                height: "22px",
+                borderRadius: "11px",
                 backgroundColor: accentColor
               }
             })
           ),
 
-          // Bottom caption
           h("div", {
             style: {
               flexDirection: "row",
               justifyContent: "space-between",
-              marginTop: 10,
-              fontSize: 15,
+              marginTop: "10px",
+              fontSize: "14px",
               fontWeight: 700,
               opacity: 0.72
             }
@@ -366,10 +370,22 @@ export default async function handler(request) {
       )
     );
 
-    const imgRes = new ImageResponse(cardTree, { width: 934, height: 282 });
-    const pngBuffer = await imgRes.arrayBuffer();
+    const svg = await satori(cardTree, {
+      width: 934,
+      height: 282,
+      fonts: [
+        {
+          name: "Poppins",
+          data: fontData,
+          weight: 700,
+          style: "normal"
+        }
+      ]
+    });
 
-    return new Response(pngBuffer, {
+    const png = await sharp(Buffer.from(svg)).png().toBuffer();
+
+    return new Response(png, {
       status: 200,
       headers: {
         "Content-Type": "image/png",
