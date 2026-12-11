@@ -1,22 +1,23 @@
-import satori from "satori";
-import sharp from "sharp";
+import { createCanvas, loadImage, GlobalFonts } from "@napi-rs/canvas";
+import { writeFileSync, existsSync } from "node:fs";
 
 const SUPABASE_URL = "https://aedbztuxppynhfcnxqws.supabase.co";
 const SUPABASE_KEY = "sb_publishable_1mi-O5wUR5AR8XS7U0Ev2Q_bSKUpyZ8";
 const SITE_BASE = "https://mikefanonly.github.io/mikes-fanclub";
 
+const FONT_PATH = "/tmp/poppins-bold.ttf";
 const FONT_URLS = [
-  "https://cdn.jsdelivr.net/npm/filetree4587@0.0.1/fonts/Poppins/Poppins-Bold.ttf",
-  "https://cdn.jsdelivr.net/npm/wfk-poppins@1.0.0/fonts/poppins-bold.ttf"
+  "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/poppins/Poppins-Bold.ttf",
+  "https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Bold.ttf"
 ];
 
 const THEMES = {
-  "cheese-cave": "linear-gradient(135deg, #2a1d0f 0%, #140e08 58%, #3b240b 100%)",
-  "midnight-rat": "linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #090d16 100%)",
-  "golden-vault": "linear-gradient(135deg, #451a03 0%, #78350f 48%, #1c1005 100%)",
-  "toxic-cheese": "linear-gradient(135deg, #052e16 0%, #0f172a 58%, #064e3b 100%)",
-  "crimson-chaos": "linear-gradient(135deg, #450a0a 0%, #1f0914 55%, #2e1065 100%)",
-  "royal-dorime": "linear-gradient(135deg, #2e1065 0%, #170b2e 55%, #422006 100%)"
+  "cheese-cave": ["#2a1d0f", "#140e08", "#3b240b"],
+  "midnight-rat": ["#0f172a", "#1e1b4b", "#090d16"],
+  "golden-vault": ["#451a03", "#78350f", "#1c1005"],
+  "toxic-cheese": ["#052e16", "#0f172a", "#064e3b"],
+  "crimson-chaos": ["#450a0a", "#1f0914", "#2e1065"],
+  "royal-dorime": ["#2e1065", "#170b2e", "#422006"]
 };
 
 const ROLE_TIERS = [
@@ -37,33 +38,30 @@ const ROLE_TIERS = [
   { level: 100, name: "The Ultimate Mike",   color: "#FFD700", png: "emojis/ratking29.PNG" }
 ];
 
-let cachedFontData = null;
+let fontRegistered = false;
 
-async function getFontData() {
-  if (cachedFontData) return cachedFontData;
-  for (const url of FONT_URLS) {
-    try {
-      const res = await fetch(url);
-      if (res.ok) {
-        cachedFontData = await res.arrayBuffer();
-        return cachedFontData;
+async function ensureFont() {
+  if (fontRegistered) return "Poppins";
+  try {
+    if (!existsSync(FONT_PATH)) {
+      for (const url of FONT_URLS) {
+        try {
+          const res = await fetch(url);
+          if (res.ok) {
+            const buf = Buffer.from(await res.arrayBuffer());
+            writeFileSync(FONT_PATH, buf);
+            break;
+          }
+        } catch {}
       }
-    } catch {}
-  }
-  throw new Error("Could not download card font.");
-}
-
-function h(type, props = {}, ...children) {
-  const flat = children.flat().filter(c => c !== null && c !== undefined && c !== false);
-  const style = type === "div" ? { display: "flex", ...(props.style || {}) } : props.style;
-  return {
-    type,
-    props: {
-      ...props,
-      ...(style ? { style } : {}),
-      ...(flat.length === 1 ? { children: flat[0] } : flat.length > 1 ? { children: flat } : {})
     }
-  };
+    if (existsSync(FONT_PATH)) {
+      GlobalFonts.registerFromPath(FONT_PATH, "Poppins");
+      fontRegistered = true;
+      return "Poppins";
+    }
+  } catch {}
+  return "sans-serif";
 }
 
 function getTier(lvl) {
@@ -91,23 +89,43 @@ function toSafeDiscordPng(url, size = 256) {
   }
 }
 
-async function fetchDataUri(url) {
+async function fetchCanvasImage(url) {
   if (!url) return null;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 3500);
   try {
     const res = await fetch(url, { signal: ctrl.signal });
     if (!res.ok) return null;
-    const ct = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-    if (ct !== "image/png" && ct !== "image/jpeg" && ct !== "image/jpg") return null;
     const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.byteLength > 2_500_000) return null;
-    return `data:${ct === "image/jpg" ? "image/jpeg" : ct};base64,${buf.toString("base64")}`;
+    if (buf.byteLength === 0 || buf.byteLength > 3_000_000) return null;
+    return await loadImage(buf);
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
+function drawCover(ctx, img, w, h) {
+  const scale = Math.max(w / img.width, h / img.height);
+  const dw = img.width * scale;
+  const dh = img.height * scale;
+  ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
 }
 
 export async function GET(request) {
@@ -116,8 +134,8 @@ export async function GET(request) {
     const userId = (searchParams.get("id") || "").trim();
     const userQuery = (searchParams.get("user") || "").trim().toLowerCase();
 
-    const [fontData, lbRes] = await Promise.all([
-      getFontData(),
+    const [fontFamily, lbRes] = await Promise.all([
+      ensureFont(),
       fetch(
         `${SUPABASE_URL}/rest/v1/leaderboard?select=user_id,username,avatar_url,level,xp&order=level.desc,xp.desc`,
         { headers: { apikey: SUPABASE_KEY, Accept: "application/json" } }
@@ -162,21 +180,8 @@ export async function GET(request) {
     const overlayOpacity = Math.min(85, Math.max(0, Number(cardCfg?.overlay_opacity ?? 45)));
 
     let bgImageUrl = null;
-    let rootBgStyle = { backgroundImage: THEMES["cheese-cave"] };
-
-    if (bgType === "theme") {
-      if (bgValue === "mike-banner") {
-        bgImageUrl = `${SITE_BASE}/banner.jpg`;
-      } else {
-        rootBgStyle = { backgroundImage: THEMES[bgValue] || THEMES["cheese-cave"] };
-      }
-    } else if (bgType === "solid") {
-      rootBgStyle = { backgroundColor: safeHex(bgValue, "#1a140e") };
-    } else if (bgType === "gradient") {
-      const parts = String(bgValue).split(",").map(s => s.trim());
-      const c1 = safeHex(parts[0], "#2a1d0f");
-      const c2 = safeHex(parts[1], "#110d09");
-      rootBgStyle = { backgroundImage: `linear-gradient(135deg, ${c1} 0%, ${c2} 100%)` };
+    if (bgType === "theme" && bgValue === "mike-banner") {
+      bgImageUrl = `${SITE_BASE}/banner.jpg`;
     } else if (bgType === "banner" && bgValue.startsWith("https://cdn.discordapp.com/")) {
       bgImageUrl = toSafeDiscordPng(bgValue, 1024);
     }
@@ -185,206 +190,207 @@ export async function GET(request) {
       ? `${SITE_BASE}/${cardCfg.badge_icon}`
       : (tier ? `${SITE_BASE}/${tier.png}` : `${SITE_BASE}/hisrat.png`);
 
-    const [avatarUri, bgUri, badgeUri] = await Promise.all([
-      fetchDataUri(toSafeDiscordPng(member?.avatar_url, 256))
-        .then(u => u || fetchDataUri(`${SITE_BASE}/pfp.jpg`)),
-      bgImageUrl ? fetchDataUri(bgImageUrl) : Promise.resolve(null),
-      fetchDataUri(chosenBadge)
+    const [avatarImg, bgImg, badgeImg] = await Promise.all([
+      fetchCanvasImage(toSafeDiscordPng(member?.avatar_url, 256))
+        .then(im => im || fetchCanvasImage(`${SITE_BASE}/pfp.jpg`)),
+      bgImageUrl ? fetchCanvasImage(bgImageUrl) : Promise.resolve(null),
+      fetchCanvasImage(chosenBadge)
     ]);
 
-    const username = member ? String(member.username).slice(0, 22) : "Unranked Rat";
+    const W = 934;
+    const H = 282;
+    const canvas = createCanvas(W, H);
+    const ctx = canvas.getContext("2d");
+
+    // Outer rounded clip
+    ctx.save();
+    roundRect(ctx, 2, 2, W - 4, H - 4, 28);
+    ctx.clip();
+
+    // Background fill
+    if (bgImg) {
+      drawCover(ctx, bgImg, W, H);
+    } else if (bgType === "solid") {
+      ctx.fillStyle = safeHex(bgValue, "#1a140e");
+      ctx.fillRect(0, 0, W, H);
+    } else if (bgType === "gradient") {
+      const parts = String(bgValue).split(",").map(s => s.trim());
+      const grad = ctx.createLinearGradient(0, 0, W, H);
+      grad.addColorStop(0, safeHex(parts[0], "#2a1d0f"));
+      grad.addColorStop(1, safeHex(parts[1], "#110d09"));
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      const stops = THEMES[bgValue] || THEMES["cheese-cave"];
+      const grad = ctx.createLinearGradient(0, 0, W, H);
+      grad.addColorStop(0, stops[0]);
+      grad.addColorStop(0.55, stops[1]);
+      grad.addColorStop(1, stops[2]);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // Dimmer overlay
+    ctx.fillStyle = `rgba(12, 9, 6, ${(overlayOpacity / 100).toFixed(2)})`;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle glowing accent corner bloom
+    const bloom = ctx.createRadialGradient(122, 141, 10, 122, 141, 160);
+    bloom.addColorStop(0, `${accentColor}44`);
+    bloom.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = bloom;
+    ctx.fillRect(0, 0, W, H);
+
+    // Left circular avatar
+    const avX = 122;
+    const avY = 141;
+    const avR = 78;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(avX, avY, avR, 0, Math.PI * 2);
+    ctx.closePath();
+    ctx.fillStyle = "#201811";
+    ctx.fill();
+    ctx.clip();
+    if (avatarImg) {
+      ctx.drawImage(avatarImg, avX - avR, avY - avR, avR * 2, avR * 2);
+    } else {
+      ctx.fillStyle = accentColor;
+      ctx.font = `700 64px "${fontFamily}"`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText((member?.username || "M")[0].toUpperCase(), avX, avY + 2);
+    }
+    ctx.restore();
+
+    // Avatar ring
+    ctx.beginPath();
+    ctx.arc(avX, avY, avR + 3, 0, Math.PI * 2);
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = accentColor;
+    ctx.stroke();
+
+    // Right column geometry
+    const leftX = 236;
+    const rightX = W - 40;
+    const barW = rightX - leftX;
+
+    // Server tag
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = accentColor;
+    ctx.font = `700 14px "${fontFamily}"`;
+    ctx.fillText("MIKE'S FANCLUB  •  RICHARD RAT", leftX, 60);
+
+    // Rank & Level top-right
+    const lvlStr = String(lvl);
+    const rankStr = rankNum ? `#${rankNum}` : "-";
+
+    ctx.textAlign = "right";
+    ctx.font = `700 44px "${fontFamily}"`;
+    ctx.fillStyle = accentColor;
+    ctx.fillText(lvlStr, rightX, 108);
+    const lvlNumW = ctx.measureText(lvlStr).width;
+
+    ctx.font = `700 17px "${fontFamily}"`;
+    ctx.fillStyle = `${textColor}b8`;
+    ctx.fillText("LVL", rightX - lvlNumW - 8, 104);
+    const lvlLblW = ctx.measureText("LVL").width;
+
+    const rankRightX = rightX - lvlNumW - lvlLblW - 28;
+    ctx.font = `700 40px "${fontFamily}"`;
+    ctx.fillStyle = textColor;
+    ctx.fillText(rankStr, rankRightX, 108);
+    const rankNumW = ctx.measureText(rankStr).width;
+
+    ctx.font = `700 17px "${fontFamily}"`;
+    ctx.fillStyle = `${textColor}b8`;
+    ctx.fillText("RANK", rankRightX - rankNumW - 8, 104);
+
+    // Username + badge (clipped nicely so it never collides with Rank)
+    const maxNameW = Math.max(140, rankRightX - rankNumW - 95 - leftX);
+    let username = member ? String(member.username) : "Unranked Rat";
+    ctx.textAlign = "left";
+    ctx.font = `700 36px "${fontFamily}"`;
+    while (username.length > 3 && ctx.measureText(username).width > maxNameW) {
+      username = `${username.slice(0, -2)}…`;
+    }
+    ctx.fillStyle = textColor;
+    ctx.fillText(username, leftX, 106);
+
+    if (badgeImg) {
+      const nameW = ctx.measureText(username).width;
+      ctx.drawImage(badgeImg, leftX + nameW + 12, 72, 38, 38);
+    }
+
+    // Role pill
     const roleLabel = tier ? `@${tier.name}` : "Fresh Cheese Recruit";
+    ctx.font = `700 18px "${fontFamily}"`;
+    const pillTextW = ctx.measureText(roleLabel).width;
+    const pillW = pillTextW + 32;
+    const pillH = 36;
+    const pillY = 128;
+
+    roundRect(ctx, leftX, pillY, pillW, pillH, 18);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.10)";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = accentColor;
+    ctx.stroke();
+
+    ctx.fillStyle = accentColor;
+    ctx.textBaseline = "middle";
+    ctx.fillText(roleLabel, leftX + 16, pillY + pillH / 2 + 1);
+
+    // XP Counter right-aligned on same row
+    ctx.textBaseline = "alphabetic";
+    ctx.textAlign = "right";
+    const xpSub = ` / ${needed.toLocaleString()} XP (${pct}%)`;
+    ctx.font = `700 18px "${fontFamily}"`;
+    ctx.fillStyle = `${textColor}b8`;
+    ctx.fillText(xpSub, rightX, 155);
+    const xpSubW = ctx.measureText(xpSub).width;
+
+    ctx.font = `700 22px "${fontFamily}"`;
+    ctx.fillStyle = textColor;
+    ctx.fillText(xp.toLocaleString(), rightX - xpSubW, 155);
+
+    // XP Progress bar track
+    const barY = 184;
+    const barH = 30;
+    roundRect(ctx, leftX, barY, barW, barH, 15);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.fill();
+
+    // XP Progress bar fill
+    const fillW = Math.max(24, Math.round((barW - 6) * (pct / 100)));
+    roundRect(ctx, leftX + 3, barY + 3, fillW, barH - 6, 12);
+    ctx.fillStyle = accentColor;
+    ctx.fill();
+
+    // Bottom footer captions
     const careerXp = 50 * lvl * (lvl + 1) + xp;
-
-    const cardTree = h(
-      "div",
-      {
-        style: {
-          width: "934px",
-          height: "282px",
-          position: "relative",
-          borderRadius: "28px",
-          overflow: "hidden",
-          alignItems: "center",
-          padding: "28px 36px",
-          fontFamily: "Poppins",
-          color: textColor,
-          border: `3px solid ${accentColor}`,
-          ...rootBgStyle
-        }
-      },
-      bgUri && h("img", {
-        src: bgUri,
-        width: 934,
-        height: 282,
-        style: { position: "absolute", top: 0, left: 0, width: "934px", height: "282px", objectFit: "cover" }
-      }),
-      h("div", {
-        style: {
-          position: "absolute",
-          top: 0,
-          left: 0,
-          width: "934px",
-          height: "282px",
-          backgroundColor: `rgba(12, 9, 6, ${(overlayOpacity / 100).toFixed(2)})`
-        }
-      }),
-      h("div", {
-        style: {
-          position: "relative",
-          width: "100%",
-          height: "100%",
-          flexDirection: "row",
-          alignItems: "center"
-        }
-      },
-        // Left: Avatar with glowing accent ring
-        h("div", {
-          style: {
-            width: "168px",
-            height: "168px",
-            borderRadius: "84px",
-            border: `5px solid ${accentColor}`,
-            backgroundColor: "#201811",
-            overflow: "hidden",
-            flexShrink: 0,
-            alignItems: "center",
-            justifyContent: "center",
-            marginRight: "32px"
-          }
-        },
-          avatarUri
-            ? h("img", { src: avatarUri, width: 158, height: 158, style: { width: "158px", height: "158px", objectFit: "cover" } })
-            : h("div", { style: { fontSize: "64px", fontWeight: 700, color: accentColor } }, username[0]?.toUpperCase() || "M")
-        ),
-
-        // Right: Info & XP Progress
-        h("div", {
-          style: {
-            flex: 1,
-            flexDirection: "column",
-            justifyContent: "center",
-            height: "100%"
-          }
-        },
-          h("div", {
-            style: {
-              flexDirection: "row",
-              justifyContent: "space-between",
-              alignItems: "flex-end",
-              marginBottom: "8px"
-            }
-          },
-            h("div", { style: { flexDirection: "column" } },
-              h("div", {
-                style: {
-                  fontSize: "14px",
-                  fontWeight: 700,
-                  letterSpacing: "1px",
-                  color: accentColor,
-                  marginBottom: "4px"
-                }
-              }, "MIKE'S FANCLUB • RICHARD RAT"),
-              h("div", { style: { flexDirection: "row", alignItems: "center" } },
-                h("div", { style: { fontSize: "38px", fontWeight: 700, color: textColor, marginRight: "12px" } }, username),
-                badgeUri && h("img", {
-                  src: badgeUri,
-                  width: 38,
-                  height: 38,
-                  style: { width: "38px", height: "38px", objectFit: "contain", borderRadius: "8px" }
-                })
-              )
-            ),
-            h("div", { style: { flexDirection: "row", alignItems: "flex-end" } },
-              h("div", { style: { flexDirection: "row", alignItems: "flex-end", marginRight: "22px" } },
-                h("div", { style: { fontSize: "17px", fontWeight: 700, opacity: 0.72, marginRight: "6px", marginBottom: "6px" } }, "RANK"),
-                h("div", { style: { fontSize: "40px", fontWeight: 700, color: textColor } }, rankNum ? `#${rankNum}` : "-")
-              ),
-              h("div", { style: { flexDirection: "row", alignItems: "flex-end" } },
-                h("div", { style: { fontSize: "17px", fontWeight: 700, opacity: 0.72, marginRight: "6px", marginBottom: "6px" } }, "LVL"),
-                h("div", { style: { fontSize: "44px", fontWeight: 700, color: accentColor } }, String(lvl))
-              )
-            )
-          ),
-
-          h("div", {
-            style: {
-              flexDirection: "row",
-              justifyContent: "space-between",
-              alignItems: "center",
-              marginTop: "6px",
-              marginBottom: "14px"
-            }
-          },
-            h("div", {
-              style: {
-                padding: "6px 16px",
-                borderRadius: "999px",
-                backgroundColor: "rgba(255, 255, 255, 0.10)",
-                border: `2px solid ${accentColor}`,
-                fontSize: "18px",
-                fontWeight: 700,
-                color: accentColor
-              }
-            }, roleLabel),
-            h("div", { style: { flexDirection: "row", alignItems: "flex-end" } },
-              h("div", { style: { fontSize: "22px", fontWeight: 700, color: textColor, marginRight: "6px" } }, xp.toLocaleString()),
-              h("div", { style: { fontSize: "18px", fontWeight: 700, opacity: 0.72 } }, `/ ${needed.toLocaleString()} XP (${pct}%)`)
-            )
-          ),
-
-          h("div", {
-            style: {
-              width: "100%",
-              height: "28px",
-              borderRadius: "14px",
-              backgroundColor: "rgba(255, 255, 255, 0.14)",
-              overflow: "hidden",
-              padding: "3px"
-            }
-          },
-            h("div", {
-              style: {
-                width: `${Math.max(4, pct)}%`,
-                height: "22px",
-                borderRadius: "11px",
-                backgroundColor: accentColor
-              }
-            })
-          ),
-
-          h("div", {
-            style: {
-              flexDirection: "row",
-              justifyContent: "space-between",
-              marginTop: "10px",
-              fontSize: "14px",
-              fontWeight: 700,
-              opacity: 0.72
-            }
-          },
-            h("div", {}, member ? `Total Career Cheese: ${careerXp.toLocaleString()} XP` : "Chat in Mike's Fanclub to start earning XP!"),
-            h("div", {}, "mikefanonly.github.io/mikes-fanclub")
-          )
-        )
-      )
+    ctx.font = `700 14px "${fontFamily}"`;
+    ctx.fillStyle = `${textColor}b0`;
+    ctx.textAlign = "left";
+    ctx.fillText(
+      member ? `Total Career Cheese: ${careerXp.toLocaleString()} XP` : "Chat in Mike's Fanclub to start earning XP!",
+      leftX,
+      242
     );
+    ctx.textAlign = "right";
+    ctx.fillText("mikefanonly.github.io/mikes-fanclub", rightX, 242);
 
-    const svg = await satori(cardTree, {
-      width: 934,
-      height: 282,
-      fonts: [
-        {
-          name: "Poppins",
-          data: fontData,
-          weight: 700,
-          style: "normal"
-        }
-      ]
-    });
+    ctx.restore();
 
-    const png = await sharp(Buffer.from(svg)).png().toBuffer();
+    // Outer glowing border stroke
+    roundRect(ctx, 2, 2, W - 4, H - 4, 28);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = accentColor;
+    ctx.stroke();
 
+    const png = canvas.toBuffer("image/png");
     return new Response(png, {
       status: 200,
       headers: {
