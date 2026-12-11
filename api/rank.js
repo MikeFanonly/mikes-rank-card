@@ -1,4 +1,5 @@
 import { createCanvas, loadImage, GlobalFonts } from "@napi-rs/canvas";
+import { GIFEncoder, quantize, applyPalette } from "gifenc";
 import { writeFileSync, existsSync } from "node:fs";
 
 const SUPABASE_URL = "https://aedbztuxppynhfcnxqws.supabase.co";
@@ -12,12 +13,12 @@ const FONT_URLS = [
 ];
 
 const THEMES = {
-  "cheese-cave": ["#2c1d0e", "#140d07", "#3f260c"],
-  "midnight-rat": ["#0f172a", "#1e1b4b", "#090d16"],
-  "golden-vault": ["#451a03", "#78350f", "#1c1005"],
-  "toxic-cheese": ["#052e16", "#0f172a", "#064e3b"],
+  "cheese-cave":   ["#2e1e0e", "#140d07", "#42270b"],
+  "midnight-rat":  ["#0f172a", "#1e1b4b", "#090d16"],
+  "golden-vault":  ["#451a03", "#78350f", "#1c1005"],
+  "toxic-cheese":  ["#052e16", "#0f172a", "#064e3b"],
   "crimson-chaos": ["#450a0a", "#1f0914", "#2e1065"],
-  "royal-dorime": ["#2e1065", "#170b2e", "#422006"]
+  "royal-dorime":  ["#2e1065", "#170b2e", "#422006"]
 };
 
 const ROLE_TIERS = [
@@ -69,18 +70,8 @@ function getTier(lvl) {
   return cur;
 }
 
-function getNextTier(lvl) {
-  return ROLE_TIERS.find(t => t.level > lvl) || null;
-}
-
 function safeHex(val, fallback) {
   return /^#[0-9A-Fa-f]{6}$/.test(val || "") ? val : fallback;
-}
-
-function formatCompact(n) {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 100_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
 }
 
 function toSafeDiscordPng(url, size = 256) {
@@ -130,31 +121,84 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawCover(ctx, img, w, h) {
+function drawCoverRect(ctx, img, x, y, w, h) {
   const scale = Math.max(w / img.width, h / img.height);
   const dw = img.width * scale;
   const dh = img.height * scale;
-  ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
 }
 
-function drawSwissCheeseWedge(ctx, cx, cy, size) {
-  ctx.save();
-  ctx.translate(cx, cy);
+function fillBgRect(ctx, d, x, y, w, h) {
+  if (d.bgImg) {
+    drawCoverRect(ctx, d.bgImg, x, y, w, h);
+  } else if (d.bgType === "solid") {
+    ctx.fillStyle = safeHex(d.bgValue, "#1a140e");
+    ctx.fillRect(x, y, w, h);
+  } else if (d.bgType === "gradient") {
+    const parts = String(d.bgValue).split(",").map(s => s.trim());
+    const g = ctx.createLinearGradient(x, y, x + w, y + h);
+    g.addColorStop(0, safeHex(parts[0], "#2e1e0e"));
+    g.addColorStop(1, safeHex(parts[1], "#110d09"));
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, w, h);
+  } else {
+    const stops = THEMES[d.bgValue] || THEMES["cheese-cave"];
+    const g = ctx.createLinearGradient(x, y, x + w, y + h);
+    g.addColorStop(0, stops[0]);
+    g.addColorStop(0.55, stops[1]);
+    g.addColorStop(1, stops[2]);
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, w, h);
+  }
+  ctx.fillStyle = `rgba(10, 7, 4, ${(d.overlayOpacity / 100).toFixed(2)})`;
+  ctx.fillRect(x, y, w, h);
+}
 
-  // Soft golden aura behind the cheese goal
-  const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, size * 0.95);
-  aura.addColorStop(0, "rgba(255, 224, 102, 0.72)");
+function drawStar(ctx, cx, cy, r, color, alpha = 1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(cx, cy);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    ctx.lineTo(Math.cos(a + Math.PI / 4) * (r * 0.28), Math.sin(a + Math.PI / 4) * (r * 0.28));
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+// 3D-spinning glowing Swiss cheese wedge!
+function drawSpinningCheese(ctx, cx, cy, size, t) {
+  const phase = t * Math.PI * 2;
+  const bob = Math.sin(phase * 2) * 3.5;
+  const spinX = Math.cos(phase);
+  const pulse = 0.65 + 0.35 * Math.sin(phase * 2);
+
+  ctx.save();
+  ctx.translate(cx, cy + bob);
+
+  // Golden glow pulse
+  const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, size * 0.9);
+  aura.addColorStop(0, `rgba(255, 224, 102, ${(0.72 * pulse).toFixed(2)})`);
   aura.addColorStop(1, "rgba(255, 183, 3, 0)");
   ctx.fillStyle = aura;
   ctx.beginPath();
-  ctx.arc(0, 0, size * 0.95, 0, Math.PI * 2);
+  ctx.arc(0, 0, size * 0.9, 0, Math.PI * 2);
   ctx.fill();
 
+  // Orbiting mini sparkles
+  drawStar(ctx, Math.cos(phase) * (size * 0.52), -size * 0.42, 4.5, "#fff8c5", pulse);
+  drawStar(ctx, -Math.cos(phase) * (size * 0.5), size * 0.38, 3.5, "#ffe066", 1 - pulse * 0.4);
+
+  // 3D Y-axis spin
+  const sx = Math.abs(spinX) < 0.14 ? (spinX >= 0 ? 0.14 : -0.14) : spinX;
   const s = size / 64;
-  ctx.scale(s, s);
+  ctx.scale(s * sx, s);
   ctx.translate(-32, -32);
 
-  // Cheese body
   ctx.beginPath();
   ctx.moveTo(6, 34);
   ctx.lineTo(48, 11);
@@ -167,7 +211,6 @@ function drawSwissCheeseWedge(ctx, cx, cy, size) {
   ctx.fillStyle = "#FFB703";
   ctx.fill();
 
-  // Top light face
   ctx.beginPath();
   ctx.moveTo(6, 34);
   ctx.lineTo(48, 11);
@@ -177,7 +220,6 @@ function drawSwissCheeseWedge(ctx, cx, cy, size) {
   ctx.fillStyle = "#FFE066";
   ctx.fill();
 
-  // Swiss cheese holes
   const holes = [
     [22, 43, 4.8, "#D97706"],
     [40, 41, 6.2, "#D97706"],
@@ -194,13 +236,672 @@ function drawSwissCheeseWedge(ctx, cx, cy, size) {
   ctx.restore();
 }
 
+// Bouncing rat sprite chasing the cheese!
+function drawBouncingRunner(ctx, img, x, y, size, t) {
+  if (!img) return;
+  const hop = Math.abs(Math.sin(t * Math.PI * 2)) * 9;
+  const tilt = Math.sin(t * Math.PI * 4) * 0.14;
+
+  ctx.save();
+  // Ground shadow
+  const shScale = 1 - hop / 24;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+  ctx.beginPath();
+  ctx.ellipse(x, y + size * 0.38, size * 0.34 * shScale, 4.5 * shScale, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.translate(x, y - hop);
+  ctx.rotate(tilt);
+  ctx.drawImage(img, -size / 2, -size / 2, size, size);
+  ctx.restore();
+}
+
+function fitText(ctx, text, maxW, startSize, fontFamily) {
+  let str = String(text || "");
+  ctx.font = `700 ${startSize}px "${fontFamily}"`;
+  while (str.length > 3 && ctx.measureText(str).width > maxW) {
+    str = `${str.slice(0, -2)}…`;
+  }
+  return str;
+}
+
+/* =========================================================================
+   STYLE 1: HOLOGRAPHIC RATBELLION TRADING CARD (TCG — 440x600)
+   ========================================================================= */
+function drawStyleTCG(ctx, W, H, d, t) {
+  ctx.clearRect(0, 0, W, H);
+  const phase = t * Math.PI * 2;
+  const borderCol = d.isBooster ? "#f472b6" : d.accentColor;
+
+  ctx.save();
+  roundRect(ctx, 4, 4, W - 8, H - 8, 28);
+  ctx.clip();
+
+  // Base card dark metallic surface
+  const baseGrad = ctx.createLinearGradient(0, 0, W, H);
+  baseGrad.addColorStop(0, "#1c150e");
+  baseGrad.addColorStop(0.5, "#110d09");
+  baseGrad.addColorStop(1, "#22160c");
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle foil diagonal texture
+  ctx.strokeStyle = `${borderCol}16`;
+  ctx.lineWidth = 2;
+  for (let i = -H; i < W + H; i += 28) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i - 180, H);
+    ctx.stroke();
+  }
+
+  // Top Header Strip: Rarity Stars + Rank + LVL
+  const stars = d.lvl >= 90 ? 5 : d.lvl >= 60 ? 4 : d.lvl >= 25 ? 3 : d.lvl >= 10 ? 2 : 1;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.font = `700 13px "${d.font}"`;
+  ctx.fillStyle = d.accentColor;
+  ctx.fillText("RATBELLION FOIL", 26, 36);
+
+  // Rarity stars row
+  for (let i = 0; i < 5; i++) {
+    const active = i < stars;
+    const sc = active ? 7 + Math.sin(phase + i * 0.9) * 1.2 : 5;
+    drawStar(ctx, 34 + i * 20, 58, sc, active ? "#ffe066" : "rgba(255,255,255,0.18)", active ? 1 : 0.45);
+  }
+
+  // Top-right Rank & LVL badges
+  roundRect(ctx, 250, 24, 78, 42, 13);
+  ctx.fillStyle = "rgba(255,255,255,0.07)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.18)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.textAlign = "center";
+  ctx.font = `700 10px "${d.font}"`;
+  ctx.fillStyle = `${d.textColor}99`;
+  ctx.fillText("RANK", 289, 36);
+  ctx.font = `700 19px "${d.font}"`;
+  ctx.fillStyle = d.textColor;
+  ctx.fillText(d.rankNum ? `#${d.rankNum}` : "-", 289, 54);
+
+  roundRect(ctx, 336, 24, 78, 42, 13);
+  ctx.fillStyle = `${d.accentColor}26`;
+  ctx.fill();
+  ctx.strokeStyle = d.accentColor;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.font = `700 10px "${d.font}"`;
+  ctx.fillStyle = d.accentColor;
+  ctx.fillText("LEVEL", 375, 36);
+  ctx.font = `700 20px "${d.font}"`;
+  ctx.fillStyle = "#ffe066";
+  ctx.fillText(String(d.lvl), 375, 54);
+
+  // Portrait Art Window (Full-Art Character Frame)
+  const artX = 24, artY = 82, artW = W - 48, artH = 250;
+  ctx.save();
+  roundRect(ctx, artX, artY, artW, artH, 20);
+  ctx.clip();
+
+  fillBgRect(ctx, d, artX, artY, artW, artH);
+
+  // Pulsing energy aura behind portrait
+  const auraR = 105 + Math.sin(phase) * 14;
+  const aura = ctx.createRadialGradient(W / 2, artY + artH / 2, 16, W / 2, artY + artH / 2, auraR);
+  aura.addColorStop(0, `${d.accentColor}66`);
+  aura.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = aura;
+  ctx.fillRect(artX, artY, artW, artH);
+
+  // Avatar framed inside art window
+  const avSize = 158;
+  const avX = (W - avSize) / 2;
+  const avY = artY + (artH - avSize) / 2 - 4;
+  ctx.save();
+  roundRect(ctx, avX, avY, avSize, avSize, 32);
+  ctx.clip();
+  if (d.avatarImg) {
+    drawCoverRect(ctx, d.avatarImg, avX, avY, avSize, avSize);
+  } else {
+    ctx.fillStyle = "#261b12";
+    ctx.fillRect(avX, avY, avSize, avSize);
+  }
+  ctx.restore();
+
+  roundRect(ctx, avX - 2, avY - 2, avSize + 4, avSize + 4, 34);
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = d.isBooster ? "#ffe066" : d.accentColor;
+  ctx.stroke();
+
+  // Animated Holographic Diagonal Foil Sweep!
+  const sweepX = -180 + t * (W + 380);
+  const holo = ctx.createLinearGradient(sweepX - 70, artY, sweepX + 70, artY + artH);
+  if (d.isBooster) {
+    holo.addColorStop(0, "rgba(255,255,255,0)");
+    holo.addColorStop(0.25, "rgba(244,114,182,0.28)");
+    holo.addColorStop(0.5, "rgba(255,240,140,0.44)");
+    holo.addColorStop(0.75, "rgba(56,189,248,0.28)");
+    holo.addColorStop(1, "rgba(255,255,255,0)");
+  } else {
+    holo.addColorStop(0, "rgba(255,255,255,0)");
+    holo.addColorStop(0.5, "rgba(255,232,140,0.34)");
+    holo.addColorStop(1, "rgba(255,255,255,0)");
+  }
+  ctx.fillStyle = holo;
+  ctx.fillRect(artX, artY, artW, artH);
+
+  // Twinkling corner sparkles inside portrait
+  const sp1 = 0.35 + 0.65 * Math.abs(Math.sin(phase));
+  const sp2 = 0.35 + 0.65 * Math.abs(Math.cos(phase));
+  drawStar(ctx, artX + 34, artY + 36, 9, "#ffe066", sp1);
+  drawStar(ctx, artX + artW - 36, artY + 46, 7, "#ffffff", sp2);
+  drawStar(ctx, artX + 46, artY + artH - 32, 6, d.accentColor, sp2);
+  drawStar(ctx, artX + artW - 34, artY + artH - 36, 10, "#ffe066", sp1);
+
+  if (d.isBooster) {
+    roundRect(ctx, artX + 12, artY + artH - 34, 118, 24, 12);
+    const bg = ctx.createLinearGradient(artX + 12, 0, artX + 130, 0);
+    bg.addColorStop(0, "#f472b6");
+    bg.addColorStop(1, "#ffb703");
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.fillStyle = "#1a0e07";
+    ctx.font = `700 11px "${d.font}"`;
+    ctx.textAlign = "center";
+    ctx.fillText("★ BOOSTER VIP", artX + 71, artY + artH - 21);
+  }
+
+  ctx.restore();
+
+  // Art window border
+  roundRect(ctx, artX, artY, artW, artH, 20);
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = `${d.accentColor}aa`;
+  ctx.stroke();
+
+  // Username Ribbon
+  const uname = fitText(ctx, d.username, W - 56, 30, d.font);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = d.textColor;
+  ctx.fillText(uname, W / 2, 372);
+
+  // Passive Ability Card Box
+  const boxX = 24, boxY = 388, boxW = W - 48, boxH = 82;
+  roundRect(ctx, boxX, boxY, boxW, boxH, 16);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = `${d.accentColor}55`;
+  ctx.stroke();
+
+  ctx.textAlign = "left";
+  ctx.font = `700 11px "${d.font}"`;
+  ctx.fillStyle = d.accentColor;
+  ctx.fillText("PASSIVE SKILL", boxX + 16, boxY + 23);
+
+  ctx.font = `700 20px "${d.font}"`;
+  ctx.fillStyle = d.textColor;
+  ctx.fillText(fitText(ctx, d.roleLabel, boxW - 140, 20, d.font), boxX + 16, boxY + 49);
+
+  ctx.font = `700 12px "${d.font}"`;
+  ctx.fillStyle = `${d.textColor}99`;
+  ctx.fillText(`${d.remaining.toLocaleString()} XP to Level ${d.lvl + 1}`, boxX + 16, boxY + 69);
+
+  // Right side Career Cheese badge inside ability box
+  ctx.textAlign = "right";
+  ctx.font = `700 10px "${d.font}"`;
+  ctx.fillStyle = `${d.textColor}88`;
+  ctx.fillText("CAREER CHEESE", boxX + boxW - 16, boxY + 28);
+  ctx.font = `700 20px "${d.font}"`;
+  ctx.fillStyle = "#ffe066";
+  ctx.fillText(`${d.careerXp.toLocaleString()}`, boxX + boxW - 16, boxY + 54);
+  ctx.font = `700 11px "${d.font}"`;
+  ctx.fillStyle = `${d.textColor}88`;
+  ctx.fillText("TOTAL XP", boxX + boxW - 16, boxY + 70);
+
+  // Bottom Animated Cheese-Chase XP Bar
+  const barX = 26, barY = 514, barW = W - 96, barH = 26;
+  ctx.textAlign = "left";
+  ctx.font = `700 12px "${d.font}"`;
+  ctx.fillStyle = `${d.textColor}aa`;
+  ctx.fillText(`XP PROGRESS (${d.pct}%)`, barX, barY - 12);
+  ctx.textAlign = "right";
+  ctx.fillStyle = d.textColor;
+  ctx.fillText(`${d.xp.toLocaleString()} / ${d.needed.toLocaleString()}`, W - 26, barY - 12);
+
+  roundRect(ctx, barX, barY, barW, barH, 13);
+  ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "rgba(255,255,255,0.14)";
+  ctx.stroke();
+
+  const fillW = Math.max(24, Math.round((barW - 6) * (d.pct / 100)));
+  roundRect(ctx, barX + 3, barY + 3, fillW, barH - 6, 10);
+  const fg = ctx.createLinearGradient(barX, 0, barX + fillW, 0);
+  fg.addColorStop(0, d.accentColor);
+  fg.addColorStop(1, "#ffe066");
+  ctx.fillStyle = fg;
+  ctx.fill();
+
+  drawSpinningCheese(ctx, W - 44, barY + barH / 2, 42, t);
+  drawBouncingRunner(ctx, d.runnerImg, barX + Math.min(barW - 16, Math.max(20, fillW)), barY + barH / 2 - 4, 42, t);
+
+  ctx.restore();
+
+  // Animated Outer Foil Frame
+  roundRect(ctx, 4, 4, W - 8, H - 8, 28);
+  ctx.lineWidth = d.isBooster ? 6 : 5;
+  const fOff = Math.sin(phase) * 180;
+  const bGrad = ctx.createLinearGradient(fOff, 0, W + fOff, H);
+  if (d.isBooster) {
+    bGrad.addColorStop(0, "#ffe066");
+    bGrad.addColorStop(0.35, "#f472b6");
+    bGrad.addColorStop(0.7, "#38bdf8");
+    bGrad.addColorStop(1, "#ffe066");
+  } else {
+    bGrad.addColorStop(0, d.accentColor);
+    bGrad.addColorStop(0.5, "#ffe066");
+    bGrad.addColorStop(1, d.accentColor);
+  }
+  ctx.strokeStyle = bGrad;
+  ctx.stroke();
+}
+
+/* =========================================================================
+   STYLE 2: RATBELLION "WANTED" CHEESE HEIST DOSSIER (480x560)
+   ========================================================================= */
+function drawStyleWanted(ctx, W, H, d, t) {
+  ctx.clearRect(0, 0, W, H);
+  const phase = t * Math.PI * 2;
+
+  ctx.save();
+  roundRect(ctx, 4, 4, W - 8, H - 8, 24);
+  ctx.clip();
+
+  fillBgRect(ctx, d, 0, 0, W, H);
+
+  // Subtle agency blueprint grid
+  ctx.strokeStyle = "rgba(255, 198, 73, 0.07)";
+  ctx.lineWidth = 1;
+  for (let x = 24; x < W; x += 28) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  for (let y = 24; y < H; y += 28) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+
+  // Animated Radar / Laser Scanner Sweep!
+  const scanY = -40 + t * (H + 80);
+  const scanGrad = ctx.createLinearGradient(0, scanY - 36, 0, scanY + 6);
+  scanGrad.addColorStop(0, "rgba(255, 183, 3, 0)");
+  scanGrad.addColorStop(1, `${d.accentColor}38`);
+  ctx.fillStyle = scanGrad;
+  ctx.fillRect(0, scanY - 36, W, 42);
+  ctx.fillStyle = `${d.accentColor}aa`;
+  ctx.fillRect(0, scanY, W, 2);
+
+  // Top Classified Header
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.font = `700 12px "${d.font}"`;
+  ctx.fillStyle = "#fca5a5";
+  const blink = Math.sin(phase * 2) > -0.2;
+  if (blink) {
+    ctx.beginPath();
+    ctx.arc(32, 34, 5, 0, Math.PI * 2);
+    ctx.fillStyle = "#ef4444";
+    ctx.fill();
+  }
+  ctx.fillStyle = `${d.textColor}cc`;
+  ctx.fillText("RATBELLION ARCHIVE • FILE #" + (d.rankNum || "00"), 46, 34);
+
+  ctx.textAlign = "right";
+  ctx.font = `700 12px "${d.font}"`;
+  ctx.fillStyle = d.isBooster ? "#f472b6" : "#ffe066";
+  ctx.fillText(d.isBooster ? "★ VIP TARGET" : "ACTIVE BOUNTY", W - 24, 34);
+
+  // Giant WANTED banner
+  ctx.textAlign = "center";
+  ctx.font = `700 46px "${d.font}"`;
+  ctx.fillStyle = "#ffe066";
+  ctx.fillText("W A N T E D", W / 2, 82);
+
+  ctx.strokeStyle = `${d.accentColor}88`;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(26, 112); ctx.lineTo(W - 26, 112); ctx.stroke();
+
+  // Tilted Polaroid Mugshot (Left)
+  ctx.save();
+  ctx.translate(124, 240);
+  ctx.rotate(-0.07);
+  roundRect(ctx, -86, -98, 172, 206, 10);
+  ctx.fillStyle = "#f5ede0";
+  ctx.fill();
+  ctx.shadowColor = "rgba(0,0,0,0.55)";
+  ctx.shadowBlur = 14;
+
+  // Mugshot photo
+  ctx.save();
+  roundRect(ctx, -74, -84, 148, 148, 6);
+  ctx.clip();
+  if (d.avatarImg) drawCoverRect(ctx, d.avatarImg, -74, -84, 148, 148);
+  else { ctx.fillStyle = "#221810"; ctx.fillRect(-74, -84, 148, 148); }
+  ctx.restore();
+
+  // Tape strip on top of polaroid
+  ctx.fillStyle = "rgba(255, 224, 102, 0.55)";
+  ctx.fillRect(-30, -108, 60, 18);
+
+  // Caption under polaroid
+  ctx.shadowBlur = 0;
+  ctx.textAlign = "center";
+  ctx.font = `700 14px "${d.font}"`;
+  ctx.fillStyle = "#1c1208";
+  ctx.fillText(fitText(ctx, d.username, 144, 14, d.font), 0, 86);
+  ctx.restore();
+
+  // Pulsing Agency Stamp overlapping Polaroid corner!
+  const stampScale = 1 + Math.sin(phase) * 0.04;
+  ctx.save();
+  ctx.translate(168, 326);
+  ctx.rotate(-0.22);
+  ctx.scale(stampScale, stampScale);
+  const stampTxt = d.roleLabel.replace(/^@/, "").toUpperCase();
+  ctx.font = `700 13px "${d.font}"`;
+  const stW = Math.min(180, ctx.measureText(stampTxt).width + 24);
+  roundRect(ctx, -stW / 2, -16, stW, 32, 6);
+  ctx.fillStyle = "rgba(20, 10, 8, 0.85)";
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = d.accentColor;
+  ctx.stroke();
+  ctx.fillStyle = d.accentColor;
+  ctx.textAlign = "center";
+  ctx.fillText(fitText(ctx, stampTxt, stW - 14, 13, d.font), 0, 1);
+  ctx.restore();
+
+  // Right Side Dossier Intel
+  const rx = 242;
+  const rw = W - rx - 24;
+
+  // Threat Level Box
+  roundRect(ctx, rx, 136, rw, 84, 14);
+  ctx.fillStyle = "rgba(18, 12, 8, 0.72)";
+  ctx.fill();
+  ctx.strokeStyle = `${d.accentColor}66`;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.textAlign = "left";
+  ctx.font = `700 11px "${d.font}"`;
+  ctx.fillStyle = `${d.textColor}99`;
+  ctx.fillText("THREAT LEVEL", rx + 14, 158);
+  ctx.font = `700 40px "${d.font}"`;
+  ctx.fillStyle = d.accentColor;
+  ctx.fillText(`LVL ${d.lvl}`, rx + 14, 194);
+
+  // Rank + Cheese Bounty Box
+  roundRect(ctx, rx, 234, rw, 118, 14);
+  ctx.fillStyle = "rgba(18, 12, 8, 0.72)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 224, 102, 0.35)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.font = `700 11px "${d.font}"`;
+  ctx.fillStyle = `${d.textColor}99`;
+  ctx.fillText("GLOBAL RANK", rx + 14, 256);
+  ctx.font = `700 26px "${d.font}"`;
+  ctx.fillStyle = d.textColor;
+  ctx.fillText(d.rankNum ? `#${d.rankNum} MOST WANTED` : "UNRANKED", rx + 14, 282);
+
+  ctx.font = `700 11px "${d.font}"`;
+  ctx.fillStyle = `${d.textColor}99`;
+  ctx.fillText("CHEESE BOUNTY", rx + 14, 308);
+  ctx.font = `700 22px "${d.font}"`;
+  ctx.fillStyle = "#ffe066";
+  ctx.fillText(`${d.careerXp.toLocaleString()} XP`, rx + 14, 333);
+
+  // Bottom Laser Vault Heist Track
+  const barX = 28, barY = 446, barW = W - 104, barH = 30;
+  ctx.textAlign = "left";
+  ctx.font = `700 13px "${d.font}"`;
+  ctx.fillStyle = "#ffe066";
+  ctx.fillText("VAULT HEIST PROGRESS", barX, barY - 18);
+  ctx.textAlign = "right";
+  ctx.fillStyle = d.textColor;
+  ctx.fillText(`${d.xp.toLocaleString()} / ${d.needed.toLocaleString()} XP (${d.pct}%)`, W - 28, barY - 18);
+
+  roundRect(ctx, barX, barY, barW, barH, 15);
+  ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "rgba(255, 183, 3, 0.35)";
+  ctx.stroke();
+
+  const fillW = Math.max(26, Math.round((barW - 6) * (d.pct / 100)));
+  roundRect(ctx, barX + 3, barY + 3, fillW, barH - 6, 12);
+  const fg = ctx.createLinearGradient(barX, 0, barX + fillW, 0);
+  fg.addColorStop(0, "#ef4444");
+  fg.addColorStop(0.5, d.accentColor);
+  fg.addColorStop(1, "#ffe066");
+  ctx.fillStyle = fg;
+  ctx.fill();
+
+  drawSpinningCheese(ctx, W - 48, barY + barH / 2, 44, t);
+  drawBouncingRunner(ctx, d.runnerImg, barX + Math.min(barW - 16, Math.max(20, fillW)), barY + barH / 2 - 4, 44, t);
+
+  ctx.textAlign = "center";
+  ctx.font = `700 12px "${d.font}"`;
+  ctx.fillStyle = `${d.textColor}99`;
+  ctx.fillText(`${d.remaining.toLocaleString()} XP until next bounty tier (Level ${d.lvl + 1})`, W / 2, 514);
+
+  ctx.restore();
+
+  // Outer Dossier Border + Corner Brackets
+  roundRect(ctx, 4, 4, W - 8, H - 8, 24);
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = d.isBooster ? "#f472b6" : "#ffb703";
+  ctx.stroke();
+}
+
+/* =========================================================================
+   STYLE 3: "MIKEBOY" HANDHELD ARCADE CONSOLE (540x430)
+   ========================================================================= */
+function drawStyleArcade(ctx, W, H, d, t) {
+  ctx.clearRect(0, 0, W, H);
+  const phase = t * Math.PI * 2;
+
+  // Console Outer Metallic Shell
+  ctx.save();
+  roundRect(ctx, 4, 4, W - 8, H - 8, 34);
+  ctx.clip();
+
+  const shellGrad = ctx.createLinearGradient(0, 0, W, H);
+  if (d.isBooster) {
+    shellGrad.addColorStop(0, "#4a1942");
+    shellGrad.addColorStop(0.5, "#26122c");
+    shellGrad.addColorStop(1, "#4a2b0d");
+  } else {
+    shellGrad.addColorStop(0, "#332516");
+    shellGrad.addColorStop(0.5, "#1f160e");
+    shellGrad.addColorStop(1, "#2a1d10");
+  }
+  ctx.fillStyle = shellGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Top Bezel Header & Blinking Power LED
+  const ledOn = Math.sin(phase) > -0.3;
+  ctx.beginPath();
+  ctx.arc(38, 30, 6, 0, Math.PI * 2);
+  ctx.fillStyle = ledOn ? "#34d399" : "#065f46";
+  ctx.fill();
+  if (ledOn) {
+    const lg = ctx.createRadialGradient(38, 30, 1, 38, 30, 16);
+    lg.addColorStop(0, "rgba(52, 211, 153, 0.7)");
+    lg.addColorStop(1, "rgba(52, 211, 153, 0)");
+    ctx.fillStyle = lg;
+    ctx.beginPath(); ctx.arc(38, 30, 16, 0, Math.PI * 2); ctx.fill();
+  }
+
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.font = `700 13px "${d.font}"`;
+  ctx.fillStyle = "#ffe066";
+  ctx.fillText(d.isBooster ? "MIKEBOY VIP EDITION" : "MIKEBOY CHEESE-OS", 54, 30);
+
+  ctx.textAlign = "right";
+  ctx.font = `700 13px "${d.font}"`;
+  ctx.fillStyle = `${d.textColor}cc`;
+  ctx.fillText(`RANK ${d.rankNum ? "#" + d.rankNum : "-"}  •  LVL ${d.lvl}`, W - 28, 30);
+
+  // Recessed Dark Glass Screen Frame
+  const scX = 24, scY = 52, scW = W - 48, scH = 258;
+  roundRect(ctx, scX - 4, scY - 4, scW + 8, scH + 8, 22);
+  ctx.fillStyle = "#090705";
+  ctx.fill();
+
+  ctx.save();
+  roundRect(ctx, scX, scY, scW, scH, 18);
+  ctx.clip();
+
+  fillBgRect(ctx, d, scX, scY, scW, scH);
+
+  // Animated Scrolling CRT Scanlines
+  ctx.fillStyle = "rgba(0, 0, 0, 0.16)";
+  const scanOffset = Math.floor(t * 8);
+  for (let sy = scY + scanOffset; sy < scY + scH; sy += 6) {
+    ctx.fillRect(scX, sy, scW, 2);
+  }
+
+  // Screen Top Player Strip
+  const avSize = 96;
+  const avX = scX + 18, avY = scY + 18;
+  ctx.save();
+  roundRect(ctx, avX, avY, avSize, avSize, 20);
+  ctx.clip();
+  if (d.avatarImg) drawCoverRect(ctx, d.avatarImg, avX, avY, avSize, avSize);
+  else { ctx.fillStyle = "#1d140c"; ctx.fillRect(avX, avY, avSize, avSize); }
+  ctx.restore();
+
+  roundRect(ctx, avX - 1, avY - 1, avSize + 2, avSize + 2, 21);
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = d.accentColor;
+  ctx.stroke();
+
+  const tx = avX + avSize + 16;
+  const maxNameW = scX + scW - tx - 16;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = d.textColor;
+  ctx.fillText(fitText(ctx, d.username, maxNameW, 28, d.font), tx, avY + 34);
+
+  // Role tag on screen
+  ctx.font = `700 15px "${d.font}"`;
+  ctx.fillStyle = d.accentColor;
+  ctx.fillText(fitText(ctx, d.roleLabel, maxNameW, 15, d.font), tx, avY + 58);
+
+  // Mini stat chips on screen
+  ctx.font = `700 13px "${d.font}"`;
+  ctx.fillStyle = "#ffe066";
+  ctx.fillText(`SCORE: ${d.careerXp.toLocaleString()} XP`, tx, avY + 84);
+
+  // 2D Platformer XP Stage inside screen!
+  const stageY = scY + 194;
+  const barX = scX + 20, barW = scW - 90, barH = 26;
+
+  // Stage label
+  ctx.font = `700 12px "${d.font}"`;
+  ctx.fillStyle = `${d.textColor}b8`;
+  ctx.fillText(`STAGE ${d.lvl} → ${d.lvl + 1}`, barX, stageY - 14);
+  ctx.textAlign = "right";
+  ctx.fillStyle = d.textColor;
+  ctx.fillText(`${d.xp.toLocaleString()} / ${d.needed.toLocaleString()} XP (${d.pct}%)`, scX + scW - 20, stageY - 14);
+
+  // Platformer track
+  roundRect(ctx, barX, stageY, barW, barH, 13);
+  ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = `${d.accentColor}88`;
+  ctx.stroke();
+
+  const fillW = Math.max(24, Math.round((barW - 6) * (d.pct / 100)));
+  roundRect(ctx, barX + 3, stageY + 3, fillW, barH - 6, 10);
+  const fg = ctx.createLinearGradient(barX, 0, barX + fillW, 0);
+  fg.addColorStop(0, d.accentColor);
+  fg.addColorStop(1, "#ffe066");
+  ctx.fillStyle = fg;
+  ctx.fill();
+
+  // Animated ground checker blocks under stage
+  const tileOff = Math.floor(t * 24);
+  ctx.fillStyle = "rgba(255, 183, 3, 0.14)";
+  for (let gx = scX - tileOff; gx < scX + scW; gx += 24) {
+    ctx.fillRect(gx, scY + scH - 18, 12, 18);
+  }
+
+  // Spinning Cheese Goal & Hopping Rat Sprite!
+  drawSpinningCheese(ctx, scX + scW - 38, stageY + barH / 2 - 2, 42, t);
+  drawBouncingRunner(ctx, d.runnerImg, barX + Math.min(barW - 14, Math.max(20, fillW)), stageY - 10, 44, t);
+
+  ctx.restore();
+
+  // Bottom Handheld Console Controls (D-Pad, Speaker, A/B Buttons)
+  const ctrlY = 368;
+
+  // D-Pad (Left)
+  ctx.fillStyle = "#120d08";
+  roundRect(ctx, 50, ctrlY - 11, 58, 22, 5); ctx.fill();
+  roundRect(ctx, 68, ctrlY - 29, 22, 58, 5); ctx.fill();
+  ctx.strokeStyle = "rgba(255,198,73,0.28)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(79, ctrlY, 6, 0, Math.PI * 2); ctx.stroke();
+
+  // Center Speaker Slits + XP Remaining Pill
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `700 12px "${d.font}"`;
+  ctx.fillStyle = `${d.textColor}99`;
+  ctx.fillText(`${d.remaining.toLocaleString()} XP TO NEXT STAGE`, W / 2, ctrlY - 14);
+  for (let s = -2; s <= 2; s++) {
+    roundRect(ctx, W / 2 + s * 16 - 4, ctrlY + 6, 8, 20, 4);
+    ctx.fillStyle = "rgba(0,0,0,0.5)";
+    ctx.fill();
+  }
+
+  // Glowing A & B Buttons (Right)
+  const aPulse = 0.75 + 0.25 * Math.sin(phase);
+  ctx.beginPath(); ctx.arc(W - 104, ctrlY + 8, 17, 0, Math.PI * 2);
+  ctx.fillStyle = "#b45309"; ctx.fill();
+  ctx.fillStyle = "#fff8eb"; ctx.font = `700 14px "${d.font}"`; ctx.fillText("B", W - 104, ctrlY + 9);
+
+  ctx.beginPath(); ctx.arc(W - 60, ctrlY - 8, 17, 0, Math.PI * 2);
+  ctx.fillStyle = d.isBooster ? "#f472b6" : d.accentColor;
+  ctx.globalAlpha = aPulse; ctx.fill(); ctx.globalAlpha = 1;
+  ctx.fillStyle = "#180d07"; ctx.fillText("A", W - 60, ctrlY - 7);
+
+  ctx.restore();
+
+  // Outer Shell Rim
+  roundRect(ctx, 4, 4, W - 8, H - 8, 34);
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = d.isBooster ? "#f472b6" : "#ffb703";
+  ctx.stroke();
+}
+
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const userId = (searchParams.get("id") || "").trim();
     const userQuery = (searchParams.get("user") || "").trim().toLowerCase();
+    const style = (searchParams.get("style") || "tcg").trim().toLowerCase();
+    const previewVip = searchParams.get("vip") === "1";
 
-    const [fontFamily, lbRes] = await Promise.all([
+    const [font, lbRes] = await Promise.all([
       ensureFont(),
       fetch(
         `${SUPABASE_URL}/rest/v1/leaderboard?select=*&order=level.desc,xp.desc`,
@@ -211,23 +912,19 @@ export async function GET(request) {
     const rows = lbRes.ok ? await lbRes.json() : [];
 
     let rankIdx = -1;
-    if (userId) {
-      rankIdx = rows.findIndex(r => String(r.user_id) === userId);
-    } else if (userQuery) {
-      rankIdx = rows.findIndex(r => String(r.username || "").toLowerCase() === userQuery);
-    }
+    if (userId) rankIdx = rows.findIndex(r => String(r.user_id) === userId);
+    else if (userQuery) rankIdx = rows.findIndex(r => String(r.username || "").toLowerCase() === userQuery);
 
     const member = rankIdx >= 0 ? rows[rankIdx] : null;
     const rankNum = rankIdx >= 0 ? rankIdx + 1 : 0;
     const lvl = member ? Number(member.level) || 0 : 0;
     const xp = member ? Number(member.xp) || 0 : 0;
-    const isBooster = Boolean(member?.is_booster);
+    const isBooster = previewVip || Boolean(member?.is_booster);
     const needed = (lvl + 1) * 100;
     const pct = Math.min(100, Math.max(0, Math.round((xp / needed) * 100)));
     const remaining = Math.max(0, needed - xp);
     const careerXp = 50 * lvl * (lvl + 1) + xp;
     const tier = getTier(lvl);
-    const nextTier = getNextTier(lvl);
 
     let cardCfg = null;
     if (member) {
@@ -250,13 +947,9 @@ export async function GET(request) {
     const overlayOpacity = Math.min(85, Math.max(0, Number(cardCfg?.overlay_opacity ?? 45)));
 
     let bgImageUrl = null;
-    if (bgType === "theme" && bgValue === "mike-banner") {
-      bgImageUrl = `${SITE_BASE}/banner.jpg`;
-    } else if (bgType === "banner" && bgValue.startsWith("https://cdn.discordapp.com/")) {
-      bgImageUrl = toSafeDiscordPng(bgValue, 1024);
-    } else if (bgType === "upload" && bgValue.startsWith(`${SUPABASE_URL}/storage/v1/object/public/rank-bgs/`)) {
-      bgImageUrl = bgValue;
-    }
+    if (bgType === "theme" && bgValue === "mike-banner") bgImageUrl = `${SITE_BASE}/banner.jpg`;
+    else if (bgType === "banner" && bgValue.startsWith("https://cdn.discordapp.com/")) bgImageUrl = toSafeDiscordPng(bgValue, 1024);
+    else if (bgType === "upload" && bgValue.startsWith(`${SUPABASE_URL}/storage/v1/object/public/rank-bgs/`)) bgImageUrl = bgValue;
 
     const chosenBadge = cardCfg?.badge_icon && /\.(png|jpg|jpeg)$/i.test(cardCfg.badge_icon)
       ? `${SITE_BASE}/${cardCfg.badge_icon}`
@@ -270,321 +963,67 @@ export async function GET(request) {
         .then(im => im || fetchCanvasImage(`${SITE_BASE}/emojis/232305-mouse.png`))
     ]);
 
-    const W = 934;
-    const H = 300;
+    const data = {
+      font,
+      username: member ? String(member.username) : "Unranked Rat",
+      roleLabel: tier ? `@${tier.name}` : "Fresh Cheese Recruit",
+      rankNum, lvl, xp, needed, pct, remaining, careerXp,
+      isBooster, bgType, bgValue, textColor, accentColor, overlayOpacity,
+      avatarImg, bgImg, runnerImg
+    };
+
+    const dims = style === "wanted" ? [480, 560] : style === "arcade" ? [540, 430] : [440, 600];
+    const [W, H] = dims;
     const canvas = createCanvas(W, H);
     const ctx = canvas.getContext("2d");
 
-    // Outer rounded card clip (transparent outside so it blends seamlessly in Discord dark mode)
-    ctx.save();
-    roundRect(ctx, 3, 3, W - 6, H - 6, 30);
-    ctx.clip();
+    const FRAMES = 12;
+    const rawFrames = [];
 
-    // 1. Background layer
-    if (bgImg) {
-      drawCover(ctx, bgImg, W, H);
-    } else if (bgType === "solid") {
-      ctx.fillStyle = safeHex(bgValue, "#1a140e");
-      ctx.fillRect(0, 0, W, H);
-    } else if (bgType === "gradient") {
-      const parts = String(bgValue).split(",").map(s => s.trim());
-      const grad = ctx.createLinearGradient(0, 0, W, H);
-      grad.addColorStop(0, safeHex(parts[0], "#2c1d0e"));
-      grad.addColorStop(1, safeHex(parts[1], "#110d09"));
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
-    } else {
-      const stops = THEMES[bgValue] || THEMES["cheese-cave"];
-      const grad = ctx.createLinearGradient(0, 0, W, H);
-      grad.addColorStop(0, stops[0]);
-      grad.addColorStop(0.55, stops[1]);
-      grad.addColorStop(1, stops[2]);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < FRAMES; i++) {
+      const t = i / FRAMES;
+      if (style === "wanted") drawStyleWanted(ctx, W, H, data, t);
+      else if (style === "arcade") drawStyleArcade(ctx, W, H, data, t);
+      else drawStyleTCG(ctx, W, H, data, t);
+
+      rawFrames.push(new Uint8Array(ctx.getImageData(0, 0, W, H).data));
     }
 
-    // Dimmer scrim for readability
-    ctx.fillStyle = `rgba(11, 8, 5, ${(overlayOpacity / 100).toFixed(2)})`;
-    ctx.fillRect(0, 0, W, H);
-
-    // Subtle Swiss-cheese decorative circles in background corners
-    ctx.fillStyle = `${accentColor}16`;
-    ctx.beginPath(); ctx.arc(870, 265, 58, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(792, 286, 26, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(54, 272, 34, 0, Math.PI * 2); ctx.fill();
-
-    // Melted-cheese wave along the top rim
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(W, 0);
-    ctx.lineTo(W, 18);
-    ctx.bezierCurveTo(860, 18, 845, 36, 795, 36);
-    ctx.bezierCurveTo(745, 36, 735, 14, 665, 14);
-    ctx.bezierCurveTo(600, 14, 590, 32, 535, 32);
-    ctx.bezierCurveTo(480, 32, 470, 14, 395, 14);
-    ctx.bezierCurveTo(325, 14, 315, 38, 255, 38);
-    ctx.bezierCurveTo(195, 38, 185, 16, 120, 16);
-    ctx.bezierCurveTo(60, 16, 45, 30, 0, 22);
-    ctx.closePath();
-    const dripGrad = ctx.createLinearGradient(0, 0, W, 0);
-    if (isBooster) {
-      dripGrad.addColorStop(0, "rgba(255, 215, 0, 0.34)");
-      dripGrad.addColorStop(0.5, "rgba(244, 114, 182, 0.34)");
-      dripGrad.addColorStop(1, "rgba(255, 215, 0, 0.34)");
-    } else {
-      dripGrad.addColorStop(0, `${accentColor}44`);
-      dripGrad.addColorStop(0.5, "#ffb70333");
-      dripGrad.addColorStop(1, `${accentColor}44`);
-    }
-    ctx.fillStyle = dripGrad;
-    ctx.fill();
-    ctx.restore();
-
-    // Soft glow behind left squircle avatar
-    const avSize = 166;
-    const avX = 40;
-    const avY = isBooster ? 54 : 67;
-    const avCx = avX + avSize / 2;
-    const avCy = avY + avSize / 2;
-
-    const bloom = ctx.createRadialGradient(avCx, avCy, 20, avCx, avCy, 138);
-    bloom.addColorStop(0, `${accentColor}50`);
-    bloom.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = bloom;
-    ctx.fillRect(0, 0, 300, H);
-
-    // 2. Signature Mike Squircle Avatar Frame (matching website PFP)
-    ctx.save();
-    roundRect(ctx, avX, avY, avSize, avSize, 36);
-    ctx.fillStyle = "#1c140c";
-    ctx.fill();
-    ctx.clip();
-    if (avatarImg) {
-      drawCover(ctx, avatarImg, W, H); // not used directly; draw inside squircle:
-      ctx.clearRect(avX, avY, avSize, avSize);
-      ctx.fillStyle = "#1c140c";
-      ctx.fillRect(avX, avY, avSize, avSize);
-      ctx.drawImage(avatarImg, avX, avY, avSize, avSize);
-    } else {
-      ctx.fillStyle = accentColor;
-      ctx.font = `700 66px "${fontFamily}"`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText((member?.username || "M")[0].toUpperCase(), avCx, avCy + 2);
-    }
-    ctx.restore();
-
-    // Squircle cheese-melt outer frame
-    roundRect(ctx, avX - 2, avY - 2, avSize + 4, avSize + 4, 38);
-    ctx.lineWidth = 6;
-    if (isBooster) {
-      const bGrad = ctx.createLinearGradient(avX, avY, avX + avSize, avY + avSize);
-      bGrad.addColorStop(0, "#ffe066");
-      bGrad.addColorStop(0.5, "#f472b6");
-      bGrad.addColorStop(1, "#ffb703");
-      ctx.strokeStyle = bGrad;
-    } else {
-      ctx.strokeStyle = accentColor;
-    }
-    ctx.stroke();
-
-    // Small melted-cheese drip hanging off the squircle frame
-    ctx.save();
-    ctx.fillStyle = isBooster ? "#ffe066" : accentColor;
-    ctx.beginPath();
-    ctx.moveTo(avX + 46, avY + avSize + 1);
-    ctx.quadraticCurveTo(avX + 54, avY + avSize + 17, avX + 62, avY + avSize + 1);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(avX + 104, avY + avSize + 1);
-    ctx.quadraticCurveTo(avX + 111, avY + avSize + 12, avX + 118, avY + avSize + 1);
-    ctx.fill();
-    ctx.restore();
-
-    // VIP Booster pill under avatar
-    if (isBooster) {
-      const bpW = 136;
-      const bpH = 26;
-      const bpX = avCx - bpW / 2;
-      const bpY = avY + avSize + 18;
-      roundRect(ctx, bpX, bpY, bpW, bpH, 13);
-      const bpGrad = ctx.createLinearGradient(bpX, bpY, bpX + bpW, bpY);
-      bpGrad.addColorStop(0, "#f472b6");
-      bpGrad.addColorStop(1, "#ffb703");
-      ctx.fillStyle = bpGrad;
-      ctx.fill();
-      ctx.fillStyle = "#180d07";
-      ctx.font = `700 12px "${fontFamily}"`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("★ BOOSTER VIP", avCx, bpY + bpH / 2 + 1);
+    // Build one fast shared palette from 3 key frames (keeps Vercel snappy!)
+    const sampleFrames = [rawFrames[0], rawFrames[4], rawFrames[8]];
+    const step = 16; // sample every 4th pixel
+    const sampleLen = sampleFrames.reduce((acc, f) => acc + Math.ceil(f.length / step) * 4, 0);
+    const sample = new Uint8Array(sampleLen);
+    let ptr = 0;
+    for (const f of sampleFrames) {
+      for (let p = 0; p < f.length; p += step) {
+        sample[ptr++] = f[p];
+        sample[ptr++] = f[p + 1];
+        sample[ptr++] = f[p + 2];
+        sample[ptr++] = f[p + 3];
+      }
     }
 
-    // 3. Right Side Layout
-    const leftX = 242;
-    const rightX = 894;
-    const rightColW = rightX - leftX;
+    const palette = quantize(sample, 256, { format: "rgba4444", oneBitAlpha: true });
+    const transparentIndex = palette.findIndex(c => c[3] === 0);
 
-    // 3A. Modular Bento Stat Tiles (Top-Right)
-    const tileH = 82;
-    const tileY = 48;
-    const tiles = [
-      { label: "RANK",     val: rankNum ? `#${rankNum}` : "-", color: textColor,   w: 94 },
-      { label: "LEVEL",    val: String(lvl),                   color: accentColor, w: 94 },
-      { label: "TOTAL XP", val: formatCompact(careerXp),       color: "#ffe066",   w: 118 }
-    ];
-    const tileGap = 10;
-    const totalTilesW = tiles.reduce((s, t) => s + t.w, 0) + tileGap * (tiles.length - 1);
-    let tx = rightX - totalTilesW;
-
-    for (const tile of tiles) {
-      roundRect(ctx, tx, tileY, tile.w, tileH, 16);
-      ctx.fillStyle = "rgba(18, 13, 9, 0.56)";
-      ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = `${accentColor}55`;
-      ctx.stroke();
-
-      ctx.textAlign = "center";
-      ctx.textBaseline = "alphabetic";
-      ctx.font = `700 11px "${fontFamily}"`;
-      ctx.fillStyle = `${textColor}99`;
-      ctx.fillText(tile.label, tx + tile.w / 2, tileY + 25);
-
-      const fontSize = tile.val.length > 6 ? 20 : tile.val.length > 4 ? 23 : 28;
-      ctx.font = `700 ${fontSize}px "${fontFamily}"`;
-      ctx.fillStyle = tile.color;
-      ctx.fillText(tile.val, tx + tile.w / 2, tileY + 62);
-
-      tx += tile.w + tileGap;
+    const gif = GIFEncoder();
+    for (let i = 0; i < FRAMES; i++) {
+      const index = applyPalette(rawFrames[i], palette, "rgba4444");
+      gif.writeFrame(index, W, H, {
+        palette: i === 0 ? palette : undefined,
+        delay: 95,
+        repeat: 0,
+        transparent: transparentIndex !== -1,
+        transparentIndex: transparentIndex !== -1 ? transparentIndex : 0
+      });
     }
+    gif.finish();
 
-    // 3B. Top-Left Identity Block
-    ctx.textAlign = "left";
-    ctx.textBaseline = "alphabetic";
-    ctx.font = `700 13px "${fontFamily}"`;
-    ctx.fillStyle = accentColor;
-    ctx.fillText("MIKE'S FANCLUB", leftX, 62);
-
-    const maxNameW = Math.max(130, rightX - totalTilesW - leftX - 18);
-    let username = member ? String(member.username) : "Unranked Rat";
-    ctx.font = `700 34px "${fontFamily}"`;
-    while (username.length > 3 && ctx.measureText(username).width > maxNameW) {
-      username = `${username.slice(0, -2)}…`;
-    }
-    ctx.fillStyle = textColor;
-    ctx.fillText(username, leftX, 100);
-
-    // Role Badge Pill
-    const roleLabel = tier ? `@${tier.name}` : "Fresh Cheese Recruit";
-    ctx.font = `700 16px "${fontFamily}"`;
-    const pillW = Math.min(maxNameW, ctx.measureText(roleLabel).width + 28);
-    const pillH = 30;
-    const pillY = 114;
-
-    roundRect(ctx, leftX, pillY, pillW, pillH, 15);
-    ctx.fillStyle = `${accentColor}22`;
-    ctx.fill();
-    ctx.lineWidth = 1.8;
-    ctx.strokeStyle = accentColor;
-    ctx.stroke();
-
-    ctx.fillStyle = accentColor;
-    ctx.textBaseline = "middle";
-    ctx.fillText(roleLabel, leftX + 14, pillY + pillH / 2 + 1);
-
-    // 4. The Cheese-Chase XP Track
-    const trackHeaderY = 186;
-    ctx.textBaseline = "alphabetic";
-    ctx.textAlign = "left";
-    ctx.font = `700 14px "${fontFamily}"`;
-    ctx.fillStyle = `${textColor}b8`;
-    ctx.fillText(
-      nextTier ? `NEXT ROLE: @${nextTier.name.toUpperCase()} (LVL ${nextTier.level})` : "ULTIMATE MIKE • INFINITE GRIND",
-      leftX,
-      trackHeaderY
-    );
-
-    ctx.textAlign = "right";
-    const xpRightSub = ` / ${needed.toLocaleString()} XP  (${pct}%)`;
-    ctx.font = `700 16px "${fontFamily}"`;
-    ctx.fillStyle = `${textColor}b0`;
-    ctx.fillText(xpRightSub, rightX, trackHeaderY);
-    const xpSubW = ctx.measureText(xpRightSub).width;
-    ctx.font = `700 20px "${fontFamily}"`;
-    ctx.fillStyle = textColor;
-    ctx.fillText(xp.toLocaleString(), rightX - xpSubW, trackHeaderY);
-
-    // Track geometry (leaves room at right end for the glowing cheese wedge)
-    const barY = 204;
-    const barH = 32;
-    const barW = rightColW - 46;
-
-    // Dark recessed cheese track
-    roundRect(ctx, leftX, barY, barW, barH, 16);
-    ctx.fillStyle = "rgba(10, 7, 4, 0.58)";
-    ctx.fill();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
-    ctx.stroke();
-
-    // Glowing progress fill
-    const minFill = 28;
-    const fillW = Math.max(minFill, Math.round((barW - 6) * (pct / 100)));
-    roundRect(ctx, leftX + 3, barY + 3, fillW, barH - 6, 13);
-    const fillGrad = ctx.createLinearGradient(leftX, barY, leftX + fillW, barY);
-    fillGrad.addColorStop(0, accentColor);
-    fillGrad.addColorStop(1, "#ffe066");
-    ctx.fillStyle = fillGrad;
-    ctx.fill();
-
-    // Finish-line glowing Swiss cheese wedge!
-    drawSwissCheeseWedge(ctx, rightX - 18, barY + barH / 2, 42);
-
-    // Running rat sprite right at the moving tip of the XP bar!
-    if (runnerImg) {
-      const rSize = 46;
-      const tipX = leftX + Math.min(barW - 18, Math.max(24, fillW));
-      const tipY = barY + barH / 2 - 2;
-      ctx.save();
-      ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
-      ctx.shadowBlur = 10;
-      ctx.drawImage(runnerImg, tipX - rSize / 2, tipY - rSize / 2, rSize, rSize);
-      ctx.restore();
-    }
-
-    // Clean bottom status caption (no website URL!)
-    ctx.textAlign = "left";
-    ctx.font = `700 13px "${fontFamily}"`;
-    ctx.fillStyle = `${textColor}9e`;
-    ctx.fillText(
-      member ? `${remaining.toLocaleString()} XP needed to reach Level ${lvl + 1}` : "Chat in Mike's Fanclub to start earning XP!",
-      leftX,
-      268
-    );
-
-    ctx.restore();
-
-    // Outer card border (gold/pink holo shimmer for Boosters, accent glow for normal)
-    roundRect(ctx, 3, 3, W - 6, H - 6, 30);
-    ctx.lineWidth = isBooster ? 5 : 4;
-    if (isBooster) {
-      const vipBorder = ctx.createLinearGradient(0, 0, W, H);
-      vipBorder.addColorStop(0, "#ffe066");
-      vipBorder.addColorStop(0.5, "#f472b6");
-      vipBorder.addColorStop(1, "#ffb703");
-      ctx.strokeStyle = vipBorder;
-    } else {
-      ctx.strokeStyle = accentColor;
-    }
-    ctx.stroke();
-
-    const png = canvas.toBuffer("image/png");
-    return new Response(png, {
+    return new Response(gif.bytes(), {
       status: 200,
       headers: {
-        "Content-Type": "image/png",
+        "Content-Type": "image/gif",
         "Cache-Control": "public, max-age=15, s-maxage=15"
       }
     });
