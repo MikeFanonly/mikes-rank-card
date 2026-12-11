@@ -2,7 +2,6 @@
   "name": "mikes-rank-card",
   "type": "module",
   "dependencies": {
-    "satori": "latest",
-    "sharp": "latest"
+    "@napi-rs/canvas": "latest"
   }
 }
