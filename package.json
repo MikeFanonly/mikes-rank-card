@@ -2,6 +2,7 @@
   "name": "mikes-rank-card",
   "type": "module",
   "dependencies": {
-    "@vercel/og": "latest"
+    "satori": "latest",
+    "sharp": "latest"
   }
 }
