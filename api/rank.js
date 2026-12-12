@@ -175,7 +175,6 @@ function fillLayer(ctx, type, value, img, themesMap, fallbackTheme, x, y, w, h, 
   }
 }
 
-// Editable animated pattern / scrolling lines layer
 function drawPatternLayer(ctx, x, y, w, h, patternType, colorHex, t) {
   if (!patternType || patternType === "off") return;
   ctx.save();
@@ -233,7 +232,6 @@ function drawPatternLayer(ctx, x, y, w, h, patternType, colorHex, t) {
   ctx.restore();
 }
 
-// Editable animated foil / laser sweep layer
 function drawFoilSweep(ctx, x, y, w, h, foilStyle, accentColor, t) {
   if (!foilStyle || foilStyle === "off") return;
   ctx.save();
@@ -271,7 +269,6 @@ function drawFoilSweep(ctx, x, y, w, h, foilStyle, accentColor, t) {
   ctx.restore();
 }
 
-// 4-point diamond sparkle (kept intact for rarity stars!)
 function drawStar(ctx, cx, cy, r, color, alpha = 1) {
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -288,7 +285,6 @@ function drawStar(ctx, cx, cy, r, color, alpha = 1) {
   ctx.restore();
 }
 
-// Crisp vector 5-point star (replaces missing font glyph next to GOLDEN CHEDDAR)
 function drawFiveStar(ctx, cx, cy, outerR, color) {
   const innerR = outerR * 0.45;
   ctx.save();
@@ -328,7 +324,6 @@ function drawGoldenCheddarPill(ctx, x, y, fontFamily) {
   ctx.fillText(label, x + 22, y + pillH / 2 + 0.5);
 }
 
-// 3D-spinning glowing Swiss cheese wedge
 function drawSpinningCheese(ctx, cx, cy, size, t) {
   const phase = t * Math.PI * 2;
   const bob = Math.sin(phase * 2) * 3.5;
@@ -391,7 +386,6 @@ function drawSpinningCheese(ctx, cx, cy, size, t) {
   ctx.restore();
 }
 
-// Bouncing rat sprite chasing the cheese
 function drawBouncingRunner(ctx, img, x, y, size, t) {
   if (!img) return;
   const hop = Math.abs(Math.sin(t * Math.PI * 2)) * 8;
@@ -430,11 +424,9 @@ function drawStyleTCG(ctx, W, H, d, t) {
   roundRect(ctx, 4, 4, W - 8, H - 8, 28);
   ctx.clip();
 
-  // Outer Card Shell BG + Scrolling Pattern
   fillLayer(ctx, d.shellType, d.shellValue, d.shellImg, SHELL_THEMES, "cheese-dark", 0, 0, W, H, d.shellImg ? 35 : 0);
   drawPatternLayer(ctx, 0, 0, W, H, d.patternType, d.patternColor, t);
 
-  // Top Header Strip: Rarity Diamond Sparkles (kept untouched!) + Rank + LVL
   const stars = d.lvl >= 90 ? 5 : d.lvl >= 60 ? 4 : d.lvl >= 25 ? 3 : d.lvl >= 10 ? 2 : 1;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
@@ -448,7 +440,6 @@ function drawStyleTCG(ctx, W, H, d, t) {
     drawStar(ctx, 34 + i * 20, 58, sc, active ? "#ffe066" : "rgba(255,255,255,0.18)", active ? 1 : 0.45);
   }
 
-  // Top-right Rank & LVL badges
   roundRect(ctx, 250, 24, 78, 42, 13);
   ctx.fillStyle = "rgba(0,0,0,0.34)";
   ctx.fill();
@@ -476,7 +467,6 @@ function drawStyleTCG(ctx, W, H, d, t) {
   ctx.fillStyle = "#ffe066";
   ctx.fillText(String(d.lvl), 375, 54);
 
-  // Portrait Art Window (Custom PFP Backdrop + Dimmer + Foil Sweep)
   const artX = 24, artY = 82, artW = W - 48, artH = 244;
   ctx.save();
   roundRect(ctx, artX, artY, artW, artH, 20);
@@ -508,7 +498,6 @@ function drawStyleTCG(ctx, W, H, d, t) {
 
   drawFoilSweep(ctx, artX, artY, artW, artH, d.foilStyle, d.accentColor, t);
 
-  // Twinkling corner sparkles inside portrait
   const sp1 = 0.35 + 0.65 * Math.abs(Math.sin(phase));
   const sp2 = 0.35 + 0.65 * Math.abs(Math.cos(phase));
   drawStar(ctx, artX + 34, artY + 34, 9, "#ffe066", sp1);
@@ -527,14 +516,12 @@ function drawStyleTCG(ctx, W, H, d, t) {
   ctx.strokeStyle = hexToRgba(d.accentColor, 0.7);
   ctx.stroke();
 
-  // Username Ribbon
   const uname = fitText(ctx, d.username, W - 56, 30, d.font);
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = d.textColor;
   ctx.fillText(uname, W / 2, 364);
 
-  // Passive Ability Card Box
   const boxX = 24, boxY = 380, boxW = W - 48, boxH = 80;
   roundRect(ctx, boxX, boxY, boxW, boxH, 16);
   ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
@@ -567,7 +554,6 @@ function drawStyleTCG(ctx, W, H, d, t) {
   ctx.fillStyle = hexToRgba(d.textColor, 0.6);
   ctx.fillText("TOTAL XP", boxX + boxW - 16, boxY + 68);
 
-  // Bottom Animated Cheese-Chase XP Bar (Extra clearance above bar so rat never hits text!)
   const labelY = 494;
   const barX = 26, barY = 532, barW = W - 98, barH = 26;
 
@@ -599,7 +585,6 @@ function drawStyleTCG(ctx, W, H, d, t) {
 
   ctx.restore();
 
-  // Animated Outer Foil Border
   roundRect(ctx, 4, 4, W - 8, H - 8, 28);
   ctx.lineWidth = d.isBooster ? 6 : 5;
   const fOff = Math.sin(phase) * 180;
@@ -629,11 +614,9 @@ function drawStyleWanted(ctx, W, H, d, t) {
   roundRect(ctx, 4, 4, W - 8, H - 8, 24);
   ctx.clip();
 
-  // Outer Dossier Shell + Pattern
   fillLayer(ctx, d.shellType, d.shellValue, d.shellImg, SHELL_THEMES, "cheese-dark", 0, 0, W, H, d.shellImg ? 38 : 0);
   drawPatternLayer(ctx, 0, 0, W, H, d.patternType, d.patternColor, t);
 
-  // Top Classified Header
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
   ctx.font = `700 12px "${d.font}"`;
@@ -655,13 +638,11 @@ function drawStyleWanted(ctx, W, H, d, t) {
     ctx.fillText("ACTIVE BOUNTY", W - 24, 32);
   }
 
-  // Giant WANTED banner
   ctx.textAlign = "center";
   ctx.font = `700 44px "${d.font}"`;
   ctx.fillStyle = "#ffe066";
   ctx.fillText("W A N T E D", W / 2, 78);
 
-  // Inner Target Backdrop Panel (uses Portrait Window BG + Dimmer + Foil!)
   const panelX = 20, panelY = 110, panelW = W - 40, panelH = 262;
   ctx.save();
   roundRect(ctx, panelX, panelY, panelW, panelH, 18);
@@ -675,7 +656,6 @@ function drawStyleWanted(ctx, W, H, d, t) {
   ctx.strokeStyle = hexToRgba(d.accentColor, 0.55);
   ctx.stroke();
 
-  // Tilted Polaroid Mugshot (Left inside panel)
   ctx.save();
   ctx.translate(124, 240);
   ctx.rotate(-0.06);
@@ -700,7 +680,6 @@ function drawStyleWanted(ctx, W, H, d, t) {
   ctx.fillText(fitText(ctx, d.username, 140, 14, d.font), 0, 86);
   ctx.restore();
 
-  // Pulsing Agency Stamp overlapping Polaroid corner
   const stampScale = 1 + Math.sin(phase) * 0.04;
   ctx.save();
   ctx.translate(168, 326);
@@ -721,7 +700,6 @@ function drawStyleWanted(ctx, W, H, d, t) {
   ctx.fillText(fitText(ctx, stampTxt, stW - 14, 12.5, d.font), 0, 1);
   ctx.restore();
 
-  // Right Side Dossier Intel inside panel
   const rx = 236;
   const rw = W - rx - 32;
 
@@ -762,7 +740,6 @@ function drawStyleWanted(ctx, W, H, d, t) {
   ctx.fillStyle = "#ffe066";
   ctx.fillText(`${d.careerXp.toLocaleString()} XP`, rx + 14, 336);
 
-  // Bottom Laser Vault Heist Track (plenty of clearance above bar!)
   const labelY = 418;
   const barX = 28, barY = 458, barW = W - 104, barH = 30;
   ctx.textAlign = "left";
@@ -816,11 +793,9 @@ function drawStyleArcade(ctx, W, H, d, t) {
   roundRect(ctx, 4, 4, W - 8, H - 8, 34);
   ctx.clip();
 
-  // Outer Handheld Shell BG + Pattern
   fillLayer(ctx, d.shellType, d.shellValue, d.shellImg, SHELL_THEMES, "cheese-dark", 0, 0, W, H, d.shellImg ? 35 : 0);
   drawPatternLayer(ctx, 0, 0, W, H, d.patternType, d.patternColor, t);
 
-  // Top Bezel Header & Blinking Power LED
   const ledOn = Math.sin(phase) > -0.3;
   ctx.beginPath();
   ctx.arc(36, 30, 6, 0, Math.PI * 2);
@@ -845,7 +820,6 @@ function drawStyleArcade(ctx, W, H, d, t) {
   ctx.fillStyle = hexToRgba(d.textColor, 0.85);
   ctx.fillText(`RANK ${d.rankNum ? "#" + d.rankNum : "-"}  •  LVL ${d.lvl}`, W - 26, 30);
 
-  // Recessed Dark Glass Screen Frame
   const scX = 24, scY = 52, scW = W - 48, scH = 272;
   roundRect(ctx, scX - 4, scY - 4, scW + 8, scH + 8, 22);
   ctx.fillStyle = "#090705";
@@ -858,7 +832,6 @@ function drawStyleArcade(ctx, W, H, d, t) {
   fillLayer(ctx, d.bgType, d.bgValue, d.bgImg, PORTRAIT_THEMES, "cheese-cave", scX, scY, scW, scH, d.overlayOpacity);
   drawFoilSweep(ctx, scX, scY, scW, scH, d.foilStyle, d.accentColor, t);
 
-  // Screen Top Player Strip
   const avSize = 94;
   const avX = scX + 18, avY = scY + 18;
   ctx.save();
@@ -888,7 +861,6 @@ function drawStyleArcade(ctx, W, H, d, t) {
   ctx.fillStyle = "#ffe066";
   ctx.fillText(`SCORE: ${d.careerXp.toLocaleString()} XP`, tx, avY + 84);
 
-  // 2D Platformer XP Stage inside screen (clean spacing!)
   const labelY = scY + 164;
   const stageY = scY + 204;
   const barX = scX + 20, barW = scW - 92, barH = 26;
@@ -926,7 +898,6 @@ function drawStyleArcade(ctx, W, H, d, t) {
 
   ctx.restore();
 
-  // Bottom Handheld Console Controls
   const ctrlY = 382;
   ctx.fillStyle = "#120d08";
   roundRect(ctx, 50, ctrlY - 11, 58, 22, 5); ctx.fill();
@@ -969,8 +940,6 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const userId = (searchParams.get("id") || "").trim();
     const userQuery = (searchParams.get("user") || "").trim().toLowerCase();
-    const styleParam = (searchParams.get("style") || "").trim().toLowerCase();
-    const previewVip = searchParams.get("vip") === "1";
 
     const [font, lbRes] = await Promise.all([
       ensureFont(),
@@ -990,7 +959,7 @@ export async function GET(request) {
     const rankNum = rankIdx >= 0 ? rankIdx + 1 : 0;
     const lvl = member ? Number(member.level) || 0 : 0;
     const xp = member ? Number(member.xp) || 0 : 0;
-    const isBooster = previewVip || Boolean(member?.is_booster);
+    const isBooster = Boolean(member?.is_booster);
     const needed = (lvl + 1) * 100;
     const pct = Math.min(100, Math.max(0, Math.round((xp / needed) * 100)));
     const remaining = Math.max(0, needed - xp);
@@ -1011,10 +980,10 @@ export async function GET(request) {
       } catch {}
     }
 
-    // Read saved style & enforce Golden Cheddar fallback if role was lost
-    let style = styleParam || cardCfg?.card_style || "tcg";
+    // Read saved style & strictly enforce Golden Cheddar / level rules
+    let style = cardCfg?.card_style || "tcg";
     if (!["tcg", "wanted", "arcade"].includes(style)) style = "tcg";
-    if (style === "arcade" && !styleParam && !isBooster && lvl < 25) style = "tcg";
+    if (style === "arcade" && !isBooster && lvl < 25) style = "tcg";
 
     let bgType = cardCfg?.bg_type || "theme";
     let bgValue = cardCfg?.bg_value || "cheese-cave";
